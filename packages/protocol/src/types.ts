@@ -42,6 +42,12 @@ export interface JoinRoomMessage {
   readonly nickname: string;
   readonly characterId: CharacterId;
   readonly reconnectToken: string;
+  /** Empty = public quick match; 'CREATE' = create private room; code = join private room. */
+  readonly roomCode?: string;
+}
+
+export interface StartMatchMessage {
+  readonly kind: 'startMatch';
 }
 
 export interface PlayerInputMessage {
@@ -77,6 +83,10 @@ export interface RoomStateMessage {
   readonly courseSeed: number;
   readonly courseLengthM: number;
   readonly racers: readonly RacerProfile[];
+  /** Non-empty for private friend rooms (e.g. '7K2P'). */
+  readonly roomCode: string;
+  /** Racer ID of the private room host (0 for public auto-start rooms). */
+  readonly hostRacerId: number;
 }
 
 export interface MatchSnapshotMessage {
@@ -117,6 +127,7 @@ export type ProtocolMessage =
   | PlayerInputMessage
   | PingMessage
   | RematchRequestMessage
+  | StartMatchMessage
   | WelcomeMessage
   | RoomStateMessage
   | MatchSnapshotMessage
@@ -163,6 +174,8 @@ export function isServerErrorCode(value: number): value is ServerErrorCodeValue 
     value === ServerErrorCode.INVALID_PACKET ||
     value === ServerErrorCode.ROOM_FULL ||
     value === ServerErrorCode.INVALID_RECONNECT ||
-    value === ServerErrorCode.NOT_IN_ROOM
+    value === ServerErrorCode.NOT_IN_ROOM ||
+    value === ServerErrorCode.ROOM_NOT_FOUND ||
+    value === ServerErrorCode.NOT_HOST
   );
 }

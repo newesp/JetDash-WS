@@ -46,6 +46,7 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
       writer.writeString(message.nickname);
       writer.writeUint8(message.characterId);
       writer.writeString(message.reconnectToken);
+      writer.writeString(message.roomCode ?? '');
       break;
     case 'playerInput':
       msgType = MsgType.PLAYER_INPUT;
@@ -58,6 +59,9 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
       break;
     case 'rematchRequest':
       msgType = MsgType.REMATCH_REQUEST;
+      break;
+    case 'startMatch':
+      msgType = MsgType.START_MATCH;
       break;
     case 'welcome':
       msgType = MsgType.WELCOME;
@@ -82,6 +86,8 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
         writer.writeUint8(racer.isBot ? 1 : 0);
         writer.writeString(racer.nickname);
       }
+      writer.writeString(message.roomCode);
+      writer.writeUint8(message.hostRacerId);
       break;
     case 'matchSnapshot':
       msgType = MsgType.MATCH_SNAPSHOT;
@@ -166,7 +172,11 @@ function decodeBody(
       if (!isCharacterId(characterId)) {
         return undefined;
       }
-      return { kind: 'joinRoom', nickname, characterId, reconnectToken };
+      const roomCode = reader.remaining > 0 ? reader.readString() : '';
+      if (roomCode === undefined) {
+        return undefined;
+      }
+      return { kind: 'joinRoom', nickname, characterId, reconnectToken, roomCode };
     }
     case MsgType.PLAYER_INPUT: {
       const inputSeq = reader.readUint32();
@@ -185,6 +195,8 @@ function decodeBody(
     }
     case MsgType.REMATCH_REQUEST:
       return { kind: 'rematchRequest' };
+    case MsgType.START_MATCH:
+      return { kind: 'startMatch' };
     case MsgType.WELCOME: {
       const roomId = reader.readString();
       const racerId = reader.readUint8();
@@ -252,7 +264,21 @@ function decodeBody(
         }
         racers.push({ racerId, characterId, isBot: isBotByte === 1, nickname });
       }
-      return { kind: 'roomState', phase, countdownMs, courseSeed, courseLengthM, racers };
+      const roomCode = reader.remaining > 0 ? reader.readString() : '';
+      const hostRacerId = reader.remaining > 0 ? reader.readUint8() : 0;
+      if (roomCode === undefined || hostRacerId === undefined) {
+        return undefined;
+      }
+      return {
+        kind: 'roomState',
+        phase,
+        countdownMs,
+        courseSeed,
+        courseLengthM,
+        racers,
+        roomCode,
+        hostRacerId,
+      };
     }
     case MsgType.MATCH_SNAPSHOT: {
       const serverTick = reader.readUint32();

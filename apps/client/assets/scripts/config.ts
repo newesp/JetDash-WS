@@ -108,3 +108,62 @@ export function resolveClientConfig(): ClientEndpoints {
     apiBaseUrl: 'https://jetdash-ws-server.onrender.com',
   };
 }
+
+export function resolveInitialRoomCode(): string {
+  const loc = (globalThis as { readonly location?: { readonly search: string } }).location;
+  if (loc === undefined) {
+    return '';
+  }
+  const raw = new URLSearchParams(loc.search).get('room') ?? '';
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+}
+
+export function buildRoomInviteUrl(roomCode: string): string {
+  const loc = (
+    globalThis as {
+      readonly location?: {
+        readonly origin: string;
+        readonly pathname: string;
+        readonly search: string;
+      };
+    }
+  ).location;
+  if (loc === undefined) {
+    return `?room=${roomCode}`;
+  }
+  const params = new URLSearchParams(loc.search);
+  params.set('room', roomCode);
+  return `${loc.origin}${loc.pathname}?${params.toString()}`;
+}
+
+export function updateBrowserRoomParam(roomCode: string): void {
+  const win = globalThis as {
+    readonly location?: {
+      readonly pathname: string;
+      readonly search: string;
+    };
+    readonly history?: {
+      replaceState(data: unknown, unused: string, url?: string | URL | null): void;
+    };
+  };
+  if (win.location === undefined || win.history === undefined) {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(win.location.search);
+    if (roomCode.length > 0) {
+      params.set('room', roomCode);
+    } else {
+      params.delete('room');
+    }
+    const qs = params.toString();
+    const nextUrl = qs.length > 0 ? `${win.location.pathname}?${qs}` : win.location.pathname;
+    win.history.replaceState(null, '', nextUrl);
+  } catch {
+    // Ignore history API restrictions in sandboxed iframes.
+  }
+}

@@ -1,4 +1,10 @@
-import { MatchPhase, type CharacterId } from '@jetdash/protocol';
+import { randomInt } from 'node:crypto';
+import {
+  MatchPhase,
+  ServerErrorCode,
+  type CharacterId,
+  type ServerErrorCodeValue,
+} from '@jetdash/protocol';
 import {
   DEFAULT_ROOM_CONFIG,
   GameRoom,
@@ -15,13 +21,28 @@ export interface ActiveSession {
   readonly reconnected: boolean;
 }
 
+export type JoinRoomResult =
+  | { readonly ok: true; readonly session: ActiveSession }
+  | { readonly ok: false; readonly code: ServerErrorCodeValue; readonly message: string };
+
 export interface RoomStats {
   readonly activeRooms: number;
   readonly connectedPlayers: number;
 }
 
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function sanitizeRoomCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+}
+
 export class RoomManager {
   private readonly rooms = new Map<string, GameRoom>();
+  private readonly roomsByCode = new Map<string, GameRoom>();
   private readonly config: GameRoomConfig;
   private readonly leaderboard: LeaderboardStore;
   private readonly logger: Logger;
@@ -42,7 +63,8 @@ export class RoomManager {
     nickname: string,
     characterId: CharacterId,
     reconnectToken: string,
-  ): ActiveSession {
+    rawRoomCode = '',
+  ): JoinRoomResult {
     this.pruneEmptyRooms();
 
     if (reconnectToken.length > 0) {
@@ -50,29 +72,49 @@ export class RoomManager {
         if (room.hasReconnectToken(reconnectToken)) {
           const outcome = room.reconnectPlayer(sink, reconnectToken);
           if (outcome !== undefined) {
-            return { room, ...outcome };
+            return { ok: true, session: { room, ...outcome } };
           }
         }
       }
     }
 
+    const normalizedCode = sanitizeRoomCode(rawRoomCode);
+
+    // Private friend room flow: 'CREATE' allocates a fresh 4-char code; any other code joins/creates it.
+    if (normalizedCode.length > 0) {
+      let targetRoom: GameRoom | undefined;
+      if (normalizedCode === 'CREATE') {
+        const freshCode = this.generateUniqueRoomCode();
+        targetRoom = this.createRoom(freshCode);
+      } else {
+        targetRoom = this.roomsByCode.get(normalizedCode);
+        if (targetRoom !== undefined && !targetRoom.canAcceptNewPlayer) {
+          return {
+            ok: false,
+            code: ServerErrorCode.ROOM_FULL,
+            message: `房間 ${normalizedCode} 正在比賽中或已滿`,
+          };
+        }
+        targetRoom ??= this.createRoom(normalizedCode);
+      }
+
+      const outcome = targetRoom.addPlayer(sink, nickname, characterId);
+      return { ok: true, session: { room: targetRoom, ...outcome } };
+    }
+
+    // Public Quick Match flow: never match into private friend rooms.
     let targetRoom: GameRoom | undefined;
     for (const room of this.rooms.values()) {
-      if (room.canAcceptNewPlayer) {
+      if (!room.isPrivate && room.canAcceptNewPlayer) {
         targetRoom = room;
         break;
       }
     }
 
-    if (targetRoom === undefined) {
-      const roomId = `room-${String(this.nextRoomSeq)}`;
-      this.nextRoomSeq += 1;
-      targetRoom = new GameRoom(roomId, this.config, this.leaderboard, this.logger);
-      this.rooms.set(roomId, targetRoom);
-    }
+    targetRoom ??= this.createRoom('');
 
     const outcome = targetRoom.addPlayer(sink, nickname, characterId);
-    return { room: targetRoom, ...outcome };
+    return { ok: true, session: { room: targetRoom, ...outcome } };
   }
 
   public getStats(): RoomStats {
@@ -88,9 +130,15 @@ export class RoomManager {
 
   public pruneEmptyRooms(): void {
     for (const [roomId, room] of this.rooms) {
-      if (room.connectedHumanCount === 0 && room.currentPhase === MatchPhase.FINISHED) {
+      const canPrune =
+        room.connectedHumanCount === 0 &&
+        (room.currentPhase === MatchPhase.FINISHED || room.currentPhase === MatchPhase.WAITING);
+      if (canPrune) {
         room.destroy();
         this.rooms.delete(roomId);
+        if (room.roomCode.length > 0 && this.roomsByCode.get(room.roomCode) === room) {
+          this.roomsByCode.delete(room.roomCode);
+        }
       }
     }
   }
@@ -100,5 +148,30 @@ export class RoomManager {
       room.destroy();
     }
     this.rooms.clear();
+    this.roomsByCode.clear();
+  }
+
+  private createRoom(roomCode: string): GameRoom {
+    const roomId = roomCode.length > 0 ? `priv-${roomCode}` : `room-${String(this.nextRoomSeq)}`;
+    this.nextRoomSeq += 1;
+    const room = new GameRoom(roomId, this.config, this.leaderboard, this.logger, roomCode);
+    this.rooms.set(roomId, room);
+    if (roomCode.length > 0) {
+      this.roomsByCode.set(roomCode, room);
+    }
+    return room;
+  }
+
+  private generateUniqueRoomCode(): string {
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      let code = '';
+      for (let i = 0; i < 4; i += 1) {
+        code += ROOM_CODE_ALPHABET[randomInt(0, ROOM_CODE_ALPHABET.length)] ?? 'A';
+      }
+      if (!this.roomsByCode.has(code)) {
+        return code;
+      }
+    }
+    return `R${String(this.nextRoomSeq)}`;
   }
 }

@@ -20,13 +20,18 @@ import {
 describe('binary protocol codec', () => {
   const cases: readonly { name: string; msg: ProtocolMessage }[] = [
     {
-      name: 'joinRoom with UTF-8 Chinese nickname',
+      name: 'joinRoom with UTF-8 Chinese nickname and private roomCode',
       msg: {
         kind: 'joinRoom',
         nickname: '麻糬飛俠 #07',
         characterId: 5,
         reconnectToken: 'tok_abc123',
+        roomCode: '7K2P',
       },
+    },
+    {
+      name: 'startMatch',
+      msg: { kind: 'startMatch' },
     },
     {
       name: 'playerInput held=true',
@@ -54,7 +59,7 @@ describe('binary protocol codec', () => {
       },
     },
     {
-      name: 'roomState with multiple racers',
+      name: 'roomState with multiple racers and private room host',
       msg: {
         kind: 'roomState',
         phase: MatchPhase.COUNTDOWN,
@@ -65,6 +70,8 @@ describe('binary protocol codec', () => {
           { racerId: 1, characterId: 0, isBot: false, nickname: '小兔飛' },
           { racerId: 2, characterId: 3, isBot: true, nickname: 'Turbo Fox Bot' },
         ],
+        roomCode: '7K2P',
+        hostRacerId: 1,
       },
     },
     {

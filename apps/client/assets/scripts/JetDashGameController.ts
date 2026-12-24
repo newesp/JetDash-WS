@@ -1,5 +1,12 @@
 import { EventKeyboard, Input, KeyCode, Node, input } from 'cc';
-import { CAMERA_PLAYER_OFFSET_X, PALETTE, WORLD_PX_PER_METER, resolveClientConfig } from './config';
+import {
+  CAMERA_PLAYER_OFFSET_X,
+  PALETTE,
+  WORLD_PX_PER_METER,
+  resolveClientConfig,
+  resolveInitialRoomCode,
+  updateBrowserRoomParam,
+} from './config';
 import { AudioSynth } from './core/AudioSynth';
 import { NetworkClient } from './core/NetworkClient';
 import { extractPortraitFrames, loadRacerSpriteSets } from './core/ResourceLoader';
@@ -89,15 +96,43 @@ export class JetDashGameController {
       },
     });
 
-    this.lobbyView = new LobbyView(layers.lobby, {
-      onJoinClick: (nickname, characterId) => {
-        this.audio.unlock();
-        this.network.joinRoom(nickname, characterId);
-        this.lobbyView.setVisible(false);
-        this.hudView.setVisible(true);
-        this.hudView.showBanner('配對中...', PALETTE.accentSky);
+    const initialRoomCode = resolveInitialRoomCode();
+    this.lobbyView = new LobbyView(
+      layers.lobby,
+      {
+        onQuickMatchClick: (nickname, characterId) => {
+          this.audio.unlock();
+          updateBrowserRoomParam('');
+          this.network.joinRoom(nickname, characterId, '', '');
+          this.lobbyView.setVisible(false);
+          this.hudView.setVisible(true);
+          this.hudView.showBanner('配對中...', PALETTE.accentSky);
+        },
+        onCreateFriendRoomClick: (nickname, characterId) => {
+          this.audio.unlock();
+          this.network.joinRoom(nickname, characterId, '', 'CREATE');
+        },
+        onJoinFriendRoomClick: (nickname, characterId, roomCode) => {
+          this.audio.unlock();
+          this.network.joinRoom(nickname, characterId, '', roomCode);
+        },
+        onStartPrivateMatchClick: () => {
+          this.audio.unlock();
+          this.network.sendStartMatch();
+        },
+        onLeavePrivateRoomClick: () => {
+          updateBrowserRoomParam('');
+          this.network.leaveRoom();
+          this.course.clearActive();
+          this.racerView.clear();
+          this.phase = MatchPhase.WAITING;
+          this.hudView.setVisible(false);
+          this.lobbyView.showMainLobby('');
+          void this.refreshLeaderboard();
+        },
       },
-    });
+      initialRoomCode,
+    );
 
     this.hudView = new HudView(layers.hud, () => this.audio.toggleMute());
     this.hudView.setVisible(false);
@@ -111,7 +146,9 @@ export class JetDashGameController {
       onBackToLobby: () => {
         this.resultView.hide();
         this.hudView.setVisible(false);
-        this.lobbyView.setVisible(true);
+        updateBrowserRoomParam('');
+        this.network.leaveRoom();
+        this.lobbyView.showMainLobby('');
         this.course.clearActive();
         this.racerView.clear();
         this.phase = MatchPhase.WAITING;
@@ -331,8 +368,19 @@ export class JetDashGameController {
           this.racerProfiles.set(profile.racerId, profile);
         }
 
-        if (msg.phase === MatchPhase.COUNTDOWN) {
+        if (msg.phase === MatchPhase.WAITING && msg.roomCode.length > 0) {
+          updateBrowserRoomParam(msg.roomCode);
+          this.resultView.hide();
+          this.hudView.setVisible(false);
+          this.lobbyView.showWaitingRoom(
+            msg.roomCode,
+            msg.racers,
+            this.localRacerId,
+            msg.hostRacerId,
+          );
+        } else if (msg.phase === MatchPhase.COUNTDOWN) {
           this.course.setCourse(generateCourse(msg.courseSeed, msg.courseLengthM));
+          this.lobbyView.setVisible(false);
           this.resultView.hide();
           this.hudView.setVisible(true);
           this.countdownRemainingMs = msg.countdownMs;
@@ -349,6 +397,7 @@ export class JetDashGameController {
             this.hudView.showBanner(`${String(sec)}`, color);
           }
         } else if (msg.phase === MatchPhase.RACING) {
+          this.lobbyView.setVisible(false);
           this.lastCountdownSec = -1;
           this.countdownRemainingMs = 0;
           this.localStars = 0;
@@ -389,7 +438,12 @@ export class JetDashGameController {
         break;
 
       case 'error':
-        this.hudView.showBanner('連線異常', PALETTE.accentRed, 1.5);
+        this.hudView.setVisible(true);
+        this.hudView.showBanner(
+          msg.message.length > 0 ? msg.message : '連線異常',
+          PALETTE.accentRed,
+          2.2,
+        );
         break;
 
       default:

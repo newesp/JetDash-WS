@@ -13,6 +13,7 @@ import {
 import {
   CHARACTER_COUNT,
   MatchPhase,
+  ServerErrorCode,
   isCharacterId,
   type CharacterId,
   type MatchPhaseValue,
@@ -65,6 +66,7 @@ export interface JoinOutcome {
 
 export class GameRoom {
   public readonly roomId: string;
+  public readonly roomCode: string;
   private readonly config: GameRoomConfig;
   private readonly leaderboard: LeaderboardStore;
   private readonly logger: Logger;
@@ -72,6 +74,7 @@ export class GameRoom {
   private readonly tokenToRacerId = new Map<string, number>();
 
   private nextRacerId = 1;
+  private hostRacerId = 0;
   private phase: MatchPhaseValue = MatchPhase.WAITING;
   private courseSeed = randomInt(1, 0x7fffffff);
   private countdownTimer: NodeJS.Timeout | undefined;
@@ -87,11 +90,17 @@ export class GameRoom {
     config: GameRoomConfig,
     leaderboard: LeaderboardStore,
     logger: Logger,
+    roomCode = '',
   ) {
     this.roomId = roomId;
+    this.roomCode = roomCode;
     this.config = config;
     this.leaderboard = leaderboard;
     this.logger = logger;
+  }
+
+  public get isPrivate(): boolean {
+    return this.roomCode.length > 0;
   }
 
   public get currentPhase(): MatchPhaseValue {
@@ -158,25 +167,61 @@ export class GameRoom {
     this.participants.set(racerId, participant);
     this.tokenToRacerId.set(reconnectToken, racerId);
 
+    if (this.isPrivate && this.hostRacerId === 0) {
+      this.hostRacerId = racerId;
+    }
+
     this.sendWelcome(participant, false);
     this.logger.info('room.player_joined', {
       roomId: this.roomId,
+      roomCode: this.roomCode,
       racerId,
       characterId,
       phase: this.phase,
     });
 
     if (this.phase === MatchPhase.WAITING) {
-      this.startCountdown();
+      if (this.isPrivate) {
+        // Private rooms wait for the host to press Start (or auto-start if all 6 humans arrived).
+        this.broadcastRoomState();
+        if (this.participants.size >= this.config.maxRacers) {
+          this.startCountdown();
+        }
+      } else {
+        this.startCountdown();
+      }
     } else {
       this.broadcastRoomState();
     }
 
-    if (this.phase === MatchPhase.COUNTDOWN && this.participants.size >= this.config.maxRacers) {
+    if (
+      !this.isPrivate &&
+      this.phase === MatchPhase.COUNTDOWN &&
+      this.participants.size >= this.config.maxRacers
+    ) {
       this.startMatch();
     }
 
     return { racerId, reconnectToken, reconnected: false };
+  }
+
+  public handleStartMatch(racerId: number): void {
+    if (this.destroyed || !this.isPrivate || this.phase !== MatchPhase.WAITING) {
+      return;
+    }
+    const requester = this.participants.get(racerId);
+    if (requester === undefined || !requester.connected) {
+      return;
+    }
+    if (racerId !== this.hostRacerId) {
+      requester.sink?.send({
+        kind: 'error',
+        code: ServerErrorCode.NOT_HOST,
+        message: 'Only the room host can start the match',
+      });
+      return;
+    }
+    this.startCountdown();
   }
 
   public reconnectPlayer(sink: ClientSink, reconnectToken: string): JoinOutcome | undefined {
@@ -261,6 +306,9 @@ export class GameRoom {
     if (this.phase === MatchPhase.WAITING || this.phase === MatchPhase.COUNTDOWN) {
       this.tokenToRacerId.delete(participant.reconnectToken);
       this.participants.delete(racerId);
+      if (this.isPrivate && racerId === this.hostRacerId) {
+        this.promoteNextHost();
+      }
       if (this.connectedHumanCount === 0) {
         this.clearCountdown();
         this.phase = MatchPhase.WAITING;
@@ -296,7 +344,25 @@ export class GameRoom {
     this.simulation = undefined;
     this.botController = undefined;
     this.courseSeed = randomInt(1, 0x7fffffff);
+    if (this.isPrivate) {
+      if (!this.participants.has(this.hostRacerId)) {
+        this.promoteNextHost();
+      }
+      this.phase = MatchPhase.WAITING;
+      this.broadcastRoomState();
+      return;
+    }
     this.startCountdown();
+  }
+
+  private promoteNextHost(): void {
+    this.hostRacerId = 0;
+    for (const p of this.participants.values()) {
+      if (!p.isBot && p.connected) {
+        this.hostRacerId = p.racerId;
+        break;
+      }
+    }
   }
 
   public destroy(): void {
@@ -532,6 +598,8 @@ export class GameRoom {
       courseSeed: this.courseSeed,
       courseLengthM: this.config.courseLengthM,
       racers,
+      roomCode: this.roomCode,
+      hostRacerId: this.hostRacerId,
     };
   }
 

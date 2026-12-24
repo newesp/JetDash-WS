@@ -94,7 +94,12 @@ export class NetworkClient {
     this.openSocket();
   }
 
-  public joinRoom(nickname: string, characterId: CharacterId, reconnectToken = ''): void {
+  public joinRoom(
+    nickname: string,
+    characterId: CharacterId,
+    reconnectToken = '',
+    roomCode = '',
+  ): void {
     this.lastNickname = nickname;
     this.lastCharacterId = characterId;
     this.lastReconnectToken = reconnectToken;
@@ -103,7 +108,22 @@ export class NetworkClient {
       nickname,
       characterId,
       reconnectToken,
+      roomCode,
     });
+  }
+
+  public sendStartMatch(): void {
+    this.send({ kind: 'startMatch' });
+  }
+
+  public leaveRoom(): void {
+    this.lastReconnectToken = '';
+    this.lastNickname = '';
+    if (this.ws !== null) {
+      this.ws.close();
+      this.ws = null;
+    }
+    this.openSocket();
   }
 
   public sendInput(inputSeq: number, jetpackHeld: boolean): void {

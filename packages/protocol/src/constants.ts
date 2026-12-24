@@ -33,6 +33,7 @@ export const MsgType = {
   PLAYER_INPUT: 0x02,
   PING: 0x03,
   REMATCH_REQUEST: 0x04,
+  START_MATCH: 0x05,
 
   WELCOME: 0x81,
   ROOM_STATE: 0x82,
@@ -76,6 +77,8 @@ export const ServerErrorCode = {
   ROOM_FULL: 2,
   INVALID_RECONNECT: 3,
   NOT_IN_ROOM: 4,
+  ROOM_NOT_FOUND: 5,
+  NOT_HOST: 6,
 } as const;
 
 export type ServerErrorCodeValue = (typeof ServerErrorCode)[keyof typeof ServerErrorCode];

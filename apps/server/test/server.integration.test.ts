@@ -243,4 +243,83 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       await c1.close();
     }
   });
+
+  it('supports private friend rooms via roomCode and host-controlled start', async () => {
+    server = createJetDashServer({
+      port: 0,
+      silentLogs: true,
+      roomConfig: {
+        countdownMs: 120,
+        courseLengthM: 300,
+        reconnectGraceMs: 500,
+      },
+    });
+    const { port } = await server.start();
+
+    const host = await connectClient(port);
+    const friend = await connectClient(port);
+    const publicPlayer = await connectClient(port);
+
+    try {
+      // Host creates a private friend room -> stays in WAITING without auto-countdown.
+      host.send({
+        kind: 'joinRoom',
+        nickname: '房主小兔',
+        characterId: 0,
+        reconnectToken: '',
+        roomCode: 'CREATE',
+      });
+      const hostWelcome = await host.waitFor((m) => m.kind === 'welcome');
+      const hostWaiting = await host.waitFor(
+        (m): m is RoomStateMessage => m.kind === 'roomState' && m.phase === MatchPhase.WAITING,
+      );
+      expect(hostWaiting.roomCode.length).toBeGreaterThanOrEqual(4);
+      expect(hostWaiting.hostRacerId).toBe(hostWelcome.racerId);
+      expect(hostWaiting.racers).toHaveLength(1);
+
+      // Public quick match player must NOT be placed into the private room.
+      publicPlayer.send({
+        kind: 'joinRoom',
+        nickname: '路人熊',
+        characterId: 1,
+        reconnectToken: '',
+      });
+      const pubWelcome = await publicPlayer.waitFor((m) => m.kind === 'welcome');
+      expect(pubWelcome.roomId).not.toBe(hostWelcome.roomId);
+
+      // Friend joins the exact private roomCode later -> lands in same room.
+      friend.send({
+        kind: 'joinRoom',
+        nickname: '遠方朋友',
+        characterId: 4,
+        reconnectToken: '',
+        roomCode: hostWaiting.roomCode,
+      });
+      const friendWelcome = await friend.waitFor((m) => m.kind === 'welcome');
+      expect(friendWelcome.roomId).toBe(hostWelcome.roomId);
+
+      const bothWaiting = await host.waitFor(
+        (m): m is RoomStateMessage =>
+          m.kind === 'roomState' && m.phase === MatchPhase.WAITING && m.racers.length === 2,
+      );
+      expect(bothWaiting.roomCode).toBe(hostWaiting.roomCode);
+
+      // Non-host attempting to start receives NOT_HOST error.
+      friend.send({ kind: 'startMatch' });
+      const notHostErr = await friend.waitFor((m) => m.kind === 'error');
+      expect(notHostErr.code).toBe(ServerErrorCode.NOT_HOST);
+
+      // Host starts match -> both transition to RACING with 6 racers (2 humans + 4 bots).
+      host.send({ kind: 'startMatch' });
+      const friendRacing = await friend.waitFor(
+        (m): m is RoomStateMessage => m.kind === 'roomState' && m.phase === MatchPhase.RACING,
+      );
+      expect(friendRacing.racers).toHaveLength(6);
+      expect(friendRacing.racers.filter((r) => !r.isBot)).toHaveLength(2);
+    } finally {
+      await host.close();
+      await friend.close();
+      await publicPlayer.close();
+    }
+  }, 10_000);
 });

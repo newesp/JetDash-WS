@@ -156,17 +156,29 @@ export function createJetDashServer(options: JetDashServerOptions = {}): JetDash
               serverTimeMs: Date.now(),
             });
             break;
-          case 'joinRoom':
+          case 'joinRoom': {
             if (session !== undefined) {
               session.room.handleDisconnect(session.racerId);
+              session = undefined;
             }
-            session = roomManager.joinOrReconnect(
+            const joined = roomManager.joinOrReconnect(
               sink,
               msg.nickname,
               msg.characterId,
               msg.reconnectToken,
+              msg.roomCode ?? '',
             );
+            if (!joined.ok) {
+              sendPacket({
+                kind: 'error',
+                code: joined.code,
+                message: joined.message,
+              });
+              break;
+            }
+            session = joined.session;
             break;
+          }
           case 'playerInput':
             if (session === undefined) {
               sendPacket({
@@ -188,6 +200,17 @@ export function createJetDashServer(options: JetDashServerOptions = {}): JetDash
               break;
             }
             session.room.handleRematch(session.racerId);
+            break;
+          case 'startMatch':
+            if (session === undefined) {
+              sendPacket({
+                kind: 'error',
+                code: ServerErrorCode.NOT_IN_ROOM,
+                message: 'Join a Room before starting a match',
+              });
+              break;
+            }
+            session.room.handleStartMatch(session.racerId);
             break;
           default:
             sendPacket({
