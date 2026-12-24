@@ -154,7 +154,9 @@ export class RoomManager {
   private createRoom(roomCode: string): GameRoom {
     const roomId = roomCode.length > 0 ? `priv-${roomCode}` : `room-${String(this.nextRoomSeq)}`;
     this.nextRoomSeq += 1;
-    const room = new GameRoom(roomId, this.config, this.leaderboard, this.logger, roomCode);
+    const room = new GameRoom(roomId, this.config, this.leaderboard, this.logger, roomCode, () => {
+      this.pruneEmptyRooms();
+    });
     this.rooms.set(roomId, room);
     if (roomCode.length > 0) {
       this.roomsByCode.set(roomCode, room);

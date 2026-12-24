@@ -70,6 +70,8 @@ export class LobbyView {
   private invitedRoomCode: string;
   private activeRoomCode = '';
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastConnState: ConnectionState | null = null;
+  private lastConnText = '';
 
   public constructor(parent: Node, callbacks: LobbyCallbacks, initialRoomCode = '') {
     this.invitedRoomCode = initialRoomCode;
@@ -487,7 +489,6 @@ export class LobbyView {
   }
 
   public setConnectionState(state: ConnectionState, rttMs: number): void {
-    this.statusBg.clear();
     let bgHex = '#E2E8F0';
     let textColor: string = PALETTE.inkDark;
     let text = '準備連線...';
@@ -522,14 +523,25 @@ export class LobbyView {
         break;
     }
 
-    this.primaryBtn.interactable = canJoin;
-    this.secondaryBtn.interactable = canJoin;
+    if (state === this.lastConnState && text === this.lastConnText) {
+      return;
+    }
 
-    this.statusBg.fillColor = hexColor(bgHex);
-    this.statusBg.roundRect(-170, -15, 340, 30, 15);
-    this.statusBg.fill();
-    this.statusLabel.string = text;
-    this.statusLabel.color = hexColor(textColor);
+    if (state !== this.lastConnState) {
+      this.lastConnState = state;
+      this.primaryBtn.interactable = canJoin;
+      this.secondaryBtn.interactable = canJoin;
+      this.statusBg.clear();
+      this.statusBg.fillColor = hexColor(bgHex);
+      this.statusBg.roundRect(-170, -15, 340, 30, 15);
+      this.statusBg.fill();
+      this.statusLabel.color = hexColor(textColor);
+    }
+
+    if (text !== this.lastConnText) {
+      this.lastConnText = text;
+      this.statusLabel.string = text;
+    }
   }
 
   public setLeaderboard(entries: readonly LeaderboardEntryDto[]): void {

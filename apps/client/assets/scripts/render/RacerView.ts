@@ -62,7 +62,7 @@ function clamp(val: number, min: number, max: number): number {
 export class RacerView {
   private readonly shadowLayer: Node;
   private readonly spriteLayer: Node;
-  private readonly particleLayer: Node;
+  private readonly particleContainer: Node;
   private readonly youTagBg: Node;
   private readonly youTagLabelNode: Node;
 
@@ -71,6 +71,7 @@ export class RacerView {
   private readonly activeIdsScratch = new Set<number>();
   private readonly colorCache = new Map<string, Color>();
   private readonly particlePool: NodePoolManager;
+  private readonly particleSlotByNode = new Map<Node, ParticleState>();
   private readonly activeParticles: ParticleState[] = [];
   private timeSec = 0;
 
@@ -87,7 +88,11 @@ export class RacerView {
     this.spriteLayer.layer = racerLayer.layer;
     racerLayer.addChild(this.spriteLayer);
 
-    this.particleLayer = particleLayer;
+    // Keep particles in a dedicated container before youTagBg/youTagLabelNode so
+    // acquiring pooled particles never requires setSiblingIndex(0).
+    this.particleContainer = new Node('ParticleContainer');
+    this.particleContainer.layer = particleLayer.layer;
+    particleLayer.addChild(this.particleContainer);
 
     // Single reusable "YOU" tag placed above particles (pill batches with particles).
     this.youTagBg = new Node('YouTagBg');
@@ -119,10 +124,22 @@ export class RacerView {
         const node = new Node('FlameParticle');
         node.layer = particleLayer.layer;
         node.addComponent(UITransform).setContentSize(16, 16);
-        node.addComponent(UIOpacity);
+        const opacity = node.addComponent(UIOpacity);
         const sprite = node.addComponent(Sprite);
         sprite.sizeMode = Sprite.SizeMode.CUSTOM;
         sprite.spriteFrame = atlas.circle;
+        this.particleSlotByNode.set(node, {
+          node,
+          sprite,
+          opacity,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          baseScale: 1,
+          life: 0,
+          maxLife: 1,
+        });
         return node;
       },
       initialSize: 36,
@@ -353,34 +370,26 @@ export class RacerView {
     colorHex: string,
     radius: number,
   ): void {
-    const node = this.particlePool.acquire(this.particleLayer);
-    // Keep particles before youTagBg/youTagLabelNode so all particles + pill stay batched.
-    node.setSiblingIndex(0);
+    const node = this.particlePool.acquire(this.particleContainer);
+    const slot = this.particleSlotByNode.get(node);
+    if (slot === undefined) {
+      this.particlePool.release(node);
+      return;
+    }
+
     node.setPosition(x, y, 0);
     const baseScale = radius / 8;
     node.setScale(baseScale, baseScale, 1);
-
-    const sprite = node.getComponent(Sprite);
-    if (sprite !== null) {
-      sprite.color = this.getCachedColor(colorHex);
-    }
-    const opacity = node.getComponent(UIOpacity) ?? node.addComponent(UIOpacity);
-    opacity.opacity = 255;
-
-    if (sprite !== null) {
-      this.activeParticles.push({
-        node,
-        sprite,
-        opacity,
-        x,
-        y,
-        vx,
-        vy,
-        baseScale,
-        life,
-        maxLife: life,
-      });
-    }
+    slot.sprite.color = this.getCachedColor(colorHex);
+    slot.opacity.opacity = 255;
+    slot.x = x;
+    slot.y = y;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.baseScale = baseScale;
+    slot.life = life;
+    slot.maxLife = life;
+    this.activeParticles.push(slot);
   }
 
   private updateParticles(dt: number): void {

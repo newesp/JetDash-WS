@@ -5,6 +5,8 @@ export const PROTOCOL_VERSION = 1;
 
 /** Fixed header layout: magic(u16) + version(u8) + msgType(u8) + seq(u32) + payloadLen(u32). */
 export const HEADER_BYTE_LENGTH = 12;
+export const HEADER_MSG_TYPE_OFFSET = 3;
+export const HEADER_SEQ_OFFSET = 4;
 
 export const MAX_PAYLOAD_BYTES = 4096;
 

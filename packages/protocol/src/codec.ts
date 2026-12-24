@@ -12,6 +12,7 @@ import {
 } from './binary.js';
 import {
   HEADER_BYTE_LENGTH,
+  HEADER_SEQ_OFFSET,
   MAX_PAYLOAD_BYTES,
   MAX_ROOM_RACERS,
   MsgType,
@@ -27,8 +28,16 @@ import type {
 } from './types.js';
 import { isCharacterId, isMatchEventType, isMatchPhase, isServerErrorCode } from './types.js';
 
+const sharedWriter = new BinaryWriter(256);
+
+export function writePacketSeq(frame: Uint8Array, seq: number): void {
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  view.setUint32(HEADER_SEQ_OFFSET, seq >>> 0, false);
+}
+
 export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array {
-  const writer = new BinaryWriter(128);
+  sharedWriter.reset();
+  const writer = sharedWriter;
   // Reserve 12-byte header; fill msgType & payloadLen after writing body.
   writer.writeUint16(PACKET_MAGIC);
   writer.writeUint8(PROTOCOL_VERSION);

@@ -22,9 +22,11 @@ function queryByRange<T extends PositionedSpan>(
   maxSpan: number,
   minX: number,
   maxX: number,
+  out: T[] = [],
 ): T[] {
+  out.length = 0;
   if (items.length === 0 || maxX < minX) {
-    return [];
+    return out;
   }
 
   // Binary search first element whose x could overlap [minX, maxX].
@@ -41,7 +43,6 @@ function queryByRange<T extends PositionedSpan>(
     }
   }
 
-  const out: T[] = [];
   for (let i = lo; i < items.length; i += 1) {
     const item = items[i];
     if (item === undefined) {
@@ -75,15 +76,15 @@ export class CourseIndex {
     this.maxStarSpan = layout.stars.reduce((acc, s) => Math.max(acc, s.radius), 0);
   }
 
-  public queryHazards(minX: number, maxX: number): HazardEntity[] {
-    return queryByRange(this.layout.hazards, this.maxHazardSpan, minX, maxX);
+  public queryHazards(minX: number, maxX: number, out: HazardEntity[] = []): HazardEntity[] {
+    return queryByRange(this.layout.hazards, this.maxHazardSpan, minX, maxX, out);
   }
 
-  public queryBoostPads(minX: number, maxX: number): BoostPadEntity[] {
-    return queryByRange(this.layout.boostPads, this.maxBoostPadSpan, minX, maxX);
+  public queryBoostPads(minX: number, maxX: number, out: BoostPadEntity[] = []): BoostPadEntity[] {
+    return queryByRange(this.layout.boostPads, this.maxBoostPadSpan, minX, maxX, out);
   }
 
-  public queryStars(minX: number, maxX: number): StarEntity[] {
-    return queryByRange(this.layout.stars, this.maxStarSpan, minX, maxX);
+  public queryStars(minX: number, maxX: number, out: StarEntity[] = []): StarEntity[] {
+    return queryByRange(this.layout.stars, this.maxStarSpan, minX, maxX, out);
   }
 }

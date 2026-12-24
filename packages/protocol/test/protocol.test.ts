@@ -13,6 +13,7 @@ import {
   ServerErrorCode,
   decodePacket,
   encodePacket,
+  writePacketSeq,
   type MatchSnapshotMessage,
   type ProtocolMessage,
 } from '../src/index.js';
@@ -284,5 +285,61 @@ describe('binary protocol codec', () => {
     expect(p1[0]).toBe((PACKET_MAGIC >> 8) & 0xff);
     expect(p1[1]).toBe(PACKET_MAGIC & 0xff);
     expect(p1[3]).toBe(MsgType.PING);
+  });
+
+  it('stamps sequence numbers with writePacketSeq without altering payload', () => {
+    const originalMsg: ProtocolMessage = { kind: 'playerInput', inputSeq: 55, jetpackHeld: true };
+    const encoded = encodePacket(originalMsg, 1);
+    const backing = new ArrayBuffer(encoded.byteLength + 10);
+    const padded = new Uint8Array(backing);
+    padded.set(encoded, 5);
+    const view = new Uint8Array(backing, 5, encoded.byteLength);
+
+    writePacketSeq(view, 999_001);
+    const decoded = decodePacket(view);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) {
+      return;
+    }
+    expect(decoded.frame.seq).toBe(999_001);
+    expect(decoded.frame.message).toEqual(originalMsg);
+  });
+
+  it('decodes single, sticky, fragmented, and offset-view chunks via PacketFramer', () => {
+    const framer = new PacketFramer();
+    const p1 = encodePacket({ kind: 'ping', clientTimeMs: 42 }, 10);
+    const p2 = encodePacket({ kind: 'rematchRequest' }, 11);
+
+    // Single full packet with non-zero byteOffset
+    const backing = new ArrayBuffer(p1.byteLength + 9);
+    const padded = new Uint8Array(backing);
+    padded.fill(0x55);
+    padded.set(p1, 4);
+    const offsetView = new Uint8Array(backing, 4, p1.byteLength);
+    const singleRes = framer.push(offsetView);
+    expect(singleRes).toHaveLength(1);
+    expect(singleRes[0]?.ok).toBe(true);
+    if (singleRes[0]?.ok) {
+      expect(singleRes[0].frame.seq).toBe(10);
+      expect(singleRes[0].frame.message).toEqual({ kind: 'ping', clientTimeMs: 42 });
+    }
+    expect(framer.bufferedBytes).toBe(0);
+
+    // Partial chunk followed by remainder + sticky next packet
+    const split = 6;
+    expect(framer.push(p1.subarray(0, split))).toHaveLength(0);
+    expect(framer.bufferedBytes).toBe(split);
+
+    const restAndNext = new Uint8Array(p1.byteLength - split + p2.byteLength);
+    restAndNext.set(p1.subarray(split), 0);
+    restAndNext.set(p2, p1.byteLength - split);
+    const combinedRes = framer.push(restAndNext);
+    expect(combinedRes).toHaveLength(2);
+    expect(combinedRes[0]?.ok).toBe(true);
+    expect(combinedRes[1]?.ok).toBe(true);
+    if (combinedRes[1]?.ok) {
+      expect(combinedRes[1].frame.message).toEqual({ kind: 'rematchRequest' });
+    }
+    expect(framer.bufferedBytes).toBe(0);
   });
 });

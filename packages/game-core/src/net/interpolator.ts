@@ -6,6 +6,18 @@ interface TimedSnapshot {
   readonly snapshot: MatchSnapshotMessage;
 }
 
+interface MutableRacerSnapshot {
+  racerId: number;
+  lastProcessedInputSeq: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  energy: number;
+  stars: number;
+  flags: number;
+}
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
@@ -16,6 +28,9 @@ function lerp(a: number, b: number, t: number): number {
  */
 export class SnapshotInterpolator {
   private readonly buffer: TimedSnapshot[] = [];
+  private readonly sampleOut = new Map<number, RacerSnapshot>();
+  private readonly beforeByIdScratch = new Map<number, RacerSnapshot>();
+  private readonly racerScratch = new Map<number, MutableRacerSnapshot>();
   private readonly maxBufferSize: number;
   private readonly interpolationDelayMs: number;
   private estimatedOffsetMs: number | null = null;
@@ -52,22 +67,25 @@ export class SnapshotInterpolator {
 
   public clear(): void {
     this.buffer.length = 0;
+    this.sampleOut.clear();
+    this.beforeByIdScratch.clear();
+    this.racerScratch.clear();
     this.estimatedOffsetMs = null;
   }
 
   public sample(nowMs: number): Map<number, RacerSnapshot> {
-    const out = new Map<number, RacerSnapshot>();
+    this.sampleOut.clear();
     const first = this.buffer[0];
     if (first === undefined || this.estimatedOffsetMs === null) {
-      return out;
+      return this.sampleOut;
     }
 
     const renderServerMs = nowMs - this.estimatedOffsetMs - this.interpolationDelayMs;
     if (this.buffer.length === 1 || renderServerMs <= first.serverTimeMs) {
       for (const racer of first.snapshot.racers) {
-        out.set(racer.racerId, racer);
+        this.sampleOut.set(racer.racerId, racer);
       }
-      return out;
+      return this.sampleOut;
     }
 
     const last = this.buffer[this.buffer.length - 1];
@@ -76,13 +94,19 @@ export class SnapshotInterpolator {
       // Gently extrapolate up to 80 ms if a packet is slightly late so motion never freezes.
       const extraSec = Math.min(0.08, Math.max(0, (renderServerMs - target.serverTimeMs) / 1000));
       for (const racer of target.snapshot.racers) {
-        out.set(racer.racerId, {
-          ...racer,
-          x: racer.x + racer.vx * extraSec,
-          y: Math.max(0, racer.y + racer.vy * extraSec),
-        });
+        this.writeRacer(
+          racer.racerId,
+          racer.lastProcessedInputSeq,
+          racer.x + racer.vx * extraSec,
+          Math.max(0, racer.y + racer.vy * extraSec),
+          racer.vx,
+          racer.vy,
+          racer.energy,
+          racer.stars,
+          racer.flags,
+        );
       }
-      return out;
+      return this.sampleOut;
     }
 
     let before = first;
@@ -105,30 +129,68 @@ export class SnapshotInterpolator {
     const span = after.serverTimeMs - before.serverTimeMs;
     const t = span > 0 ? (renderServerMs - before.serverTimeMs) / span : 1;
 
-    const beforeById = new Map<number, RacerSnapshot>();
+    this.beforeByIdScratch.clear();
     for (const r of before.snapshot.racers) {
-      beforeById.set(r.racerId, r);
+      this.beforeByIdScratch.set(r.racerId, r);
     }
 
     for (const rAfter of after.snapshot.racers) {
-      const rBefore = beforeById.get(rAfter.racerId);
+      const rBefore = this.beforeByIdScratch.get(rAfter.racerId);
       if (rBefore === undefined) {
-        out.set(rAfter.racerId, rAfter);
+        this.sampleOut.set(rAfter.racerId, rAfter);
         continue;
       }
-      out.set(rAfter.racerId, {
-        racerId: rAfter.racerId,
-        lastProcessedInputSeq: rAfter.lastProcessedInputSeq,
-        x: lerp(rBefore.x, rAfter.x, t),
-        y: lerp(rBefore.y, rAfter.y, t),
-        vx: lerp(rBefore.vx, rAfter.vx, t),
-        vy: lerp(rBefore.vy, rAfter.vy, t),
-        energy: lerp(rBefore.energy, rAfter.energy, t),
-        stars: rAfter.stars,
-        flags: rAfter.flags,
-      });
+      this.writeRacer(
+        rAfter.racerId,
+        rAfter.lastProcessedInputSeq,
+        lerp(rBefore.x, rAfter.x, t),
+        lerp(rBefore.y, rAfter.y, t),
+        lerp(rBefore.vx, rAfter.vx, t),
+        lerp(rBefore.vy, rAfter.vy, t),
+        lerp(rBefore.energy, rAfter.energy, t),
+        rAfter.stars,
+        rAfter.flags,
+      );
     }
 
-    return out;
+    return this.sampleOut;
+  }
+
+  private writeRacer(
+    racerId: number,
+    lastProcessedInputSeq: number,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    energy: number,
+    stars: number,
+    flags: number,
+  ): void {
+    let slot = this.racerScratch.get(racerId);
+    if (slot === undefined) {
+      slot = {
+        racerId,
+        lastProcessedInputSeq,
+        x,
+        y,
+        vx,
+        vy,
+        energy,
+        stars,
+        flags,
+      };
+      this.racerScratch.set(racerId, slot);
+    } else {
+      slot.lastProcessedInputSeq = lastProcessedInputSeq;
+      slot.x = x;
+      slot.y = y;
+      slot.vx = vx;
+      slot.vy = vy;
+      slot.energy = energy;
+      slot.stars = stars;
+      slot.flags = flags;
+    }
+    this.sampleOut.set(racerId, slot);
   }
 }

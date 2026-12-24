@@ -1,7 +1,13 @@
 import { Node, Sprite, type SpriteFrame, UIOpacity, UITransform } from 'cc';
 import { TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER } from '../config';
 import { NodePoolManager } from '../core/NodePoolManager';
-import { CourseIndex, type CourseLayout, type HazardEntity } from '../vendor/game-core/index';
+import {
+  CourseIndex,
+  type BoostPadEntity,
+  type CourseLayout,
+  type HazardEntity,
+  type StarEntity,
+} from '../vendor/game-core/index';
 import { getProceduralAtlas } from './ProceduralAtlas';
 
 /**
@@ -23,11 +29,15 @@ export class CourseRenderer {
   private readonly activeStars = new Map<number, Node>();
   private readonly collectedStarIds = new Set<number>();
 
-  // Pre-allocated scratch sets reused every frame to prevent GC churn.
+  // Pre-allocated scratch buffers reused every frame to prevent GC churn.
   private readonly padIdsScratch = new Set<number>();
   private readonly groundIdsScratch = new Set<number>();
   private readonly laserIdsScratch = new Set<number>();
   private readonly starIdsScratch = new Set<number>();
+  private readonly visiblePadsScratch: BoostPadEntity[] = [];
+  private readonly visibleHazardsScratch: HazardEntity[] = [];
+  private readonly visibleStarsScratch: StarEntity[] = [];
+  private readonly laserOpacityCache = new Map<Node, UIOpacity>();
 
   private courseIndex: CourseIndex | null = null;
   private elapsedSec = 0;
@@ -48,7 +58,7 @@ export class CourseRenderer {
     this.laserPool = new NodePoolManager({
       factory: () => {
         const node = this.createAtlasSprite('AerialLaser', atlas.aerialLaser, 48, 112, 0.5, 0);
-        node.addComponent(UIOpacity);
+        this.laserOpacityCache.set(node, node.addComponent(UIOpacity));
         return node;
       },
       initialSize: 10,
@@ -98,7 +108,7 @@ export class CourseRenderer {
     const maxX = cameraX + 48;
 
     // 1. Boost pads
-    const visiblePads = this.courseIndex.queryBoostPads(minX, maxX);
+    const visiblePads = this.courseIndex.queryBoostPads(minX, maxX, this.visiblePadsScratch);
     this.padIdsScratch.clear();
     for (let i = 0; i < visiblePads.length; i += 1) {
       const pad = visiblePads[i];
@@ -117,7 +127,7 @@ export class CourseRenderer {
     this.releaseMissing(this.activeBoosts, this.padIdsScratch, this.boostPool);
 
     // 2. Hazards (ground barriers & aerial lasers)
-    const visibleHazards = this.courseIndex.queryHazards(minX, maxX);
+    const visibleHazards = this.courseIndex.queryHazards(minX, maxX, this.visibleHazardsScratch);
     this.groundIdsScratch.clear();
     this.laserIdsScratch.clear();
     for (let i = 0; i < visibleHazards.length; i += 1) {
@@ -130,7 +140,7 @@ export class CourseRenderer {
     this.releaseMissing(this.activeLasers, this.laserIdsScratch, this.laserPool);
 
     // 3. Stars
-    const visibleStars = this.courseIndex.queryStars(minX, maxX);
+    const visibleStars = this.courseIndex.queryStars(minX, maxX, this.visibleStarsScratch);
     this.starIdsScratch.clear();
     for (let i = 0; i < visibleStars.length; i += 1) {
       const star = visibleStars[i];
@@ -212,8 +222,8 @@ export class CourseRenderer {
     }
     node.setPosition(sx, sy, 0);
     node.setScale(1, (hazard.height * WORLD_PX_PER_METER) / 108, 1);
-    const opacity = node.getComponent(UIOpacity);
-    if (opacity !== null) {
+    const opacity = this.laserOpacityCache.get(node);
+    if (opacity !== undefined) {
       opacity.opacity = Math.round(205 + Math.sin(this.elapsedSec * 12 + hazard.id) * 50);
     }
   }

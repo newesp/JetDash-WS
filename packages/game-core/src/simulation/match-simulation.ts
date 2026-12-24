@@ -39,7 +39,7 @@ import {
 } from '../constants.js';
 import { generateCourse } from '../course/course-generator.js';
 import { CourseIndex } from '../course/course-index.js';
-import type { CourseLayout } from '../course/types.js';
+import type { BoostPadEntity, CourseLayout, HazardEntity, StarEntity } from '../course/types.js';
 import type { RacerInput, RacerSetup, RacerState, SimulationEvent } from './types.js';
 
 function clamp(value: number, min: number, max: number): number {
@@ -196,8 +196,13 @@ export class MatchSimulation {
   public readonly course: CourseLayout;
   public readonly courseIndex: CourseIndex;
   public readonly racers: RacerState[];
+  private readonly racersById = new Map<number, RacerState>();
   private readonly collectedStarIds = new Set<number>();
-  private readonly triggeredBoostPads = new Map<string, number>();
+  private readonly triggeredBoostPads = new Map<number, number>();
+  private readonly padsScratch: BoostPadEntity[] = [];
+  private readonly hazardsScratch: HazardEntity[] = [];
+  private readonly starsScratch: StarEntity[] = [];
+  private readonly finishersScratch: RacerState[] = [];
   private currentTick = 0;
   private currentElapsedMs = 0;
   private finishedCount = 0;
@@ -208,27 +213,31 @@ export class MatchSimulation {
       options.courseLengthM ?? DEFAULT_COURSE_LENGTH_M,
     );
     this.courseIndex = new CourseIndex(this.course);
-    this.racers = options.racers.map((setup) => ({
-      racerId: setup.racerId,
-      characterId: setup.characterId,
-      isBot: setup.isBot,
-      nickname: setup.nickname,
-      x: 0,
-      y: GROUND_Y,
-      vx: BASE_SPEED_X,
-      vy: 0,
-      energy: 1,
-      stars: 0,
-      jetting: false,
-      boostTimer: 0,
-      stunTimer: 0,
-      invulnTimer: 0,
-      stompSlowTimer: 0,
-      finished: false,
-      finishTimeMs: 0,
-      rank: 0,
-      lastProcessedInputSeq: 0,
-    }));
+    this.racers = options.racers.map((setup) => {
+      const state: RacerState = {
+        racerId: setup.racerId,
+        characterId: setup.characterId,
+        isBot: setup.isBot,
+        nickname: setup.nickname,
+        x: 0,
+        y: GROUND_Y,
+        vx: BASE_SPEED_X,
+        vy: 0,
+        energy: 1,
+        stars: 0,
+        jetting: false,
+        boostTimer: 0,
+        stunTimer: 0,
+        invulnTimer: 0,
+        stompSlowTimer: 0,
+        finished: false,
+        finishTimeMs: 0,
+        rank: 0,
+        lastProcessedInputSeq: 0,
+      };
+      this.racersById.set(state.racerId, state);
+      return state;
+    });
   }
 
   public get tick(): number {
@@ -244,7 +253,7 @@ export class MatchSimulation {
   }
 
   public getRacer(racerId: number): RacerState | undefined {
-    return this.racers.find((r) => r.racerId === racerId);
+    return this.racersById.get(racerId);
   }
 
   public step(inputs: ReadonlyMap<number, RacerInput>): SimulationEvent[] {
@@ -271,9 +280,9 @@ export class MatchSimulation {
 
       // Boost pads (only trigger near ground).
       if (racer.y <= GROUND_Y + 0.8) {
-        const pads = this.courseIndex.queryBoostPads(minX, maxX);
+        const pads = this.courseIndex.queryBoostPads(minX, maxX, this.padsScratch);
         for (const pad of pads) {
-          const cooldownKey = `${String(racer.racerId)}:${String(pad.id)}`;
+          const cooldownKey = ((racer.racerId & 0xffff) << 16) | (pad.id & 0xffff);
           const lastTick = this.triggeredBoostPads.get(cooldownKey);
           if (lastTick === undefined || this.currentTick - lastTick >= 20) {
             this.triggeredBoostPads.set(cooldownKey, this.currentTick);
@@ -288,7 +297,7 @@ export class MatchSimulation {
       if (racer.invulnTimer <= 0) {
         const hMinX = minX + HAZARD_HITBOX_MARGIN;
         const hMaxX = maxX - HAZARD_HITBOX_MARGIN;
-        const hazards = this.courseIndex.queryHazards(hMinX, hMaxX);
+        const hazards = this.courseIndex.queryHazards(hMinX, hMaxX, this.hazardsScratch);
         for (const hazard of hazards) {
           const overlapsX =
             hMaxX > hazard.x + HAZARD_HITBOX_MARGIN &&
@@ -308,7 +317,7 @@ export class MatchSimulation {
       }
 
       // Stars (first racer to touch collects it).
-      const stars = this.courseIndex.queryStars(minX - 0.8, maxX + 0.8);
+      const stars = this.courseIndex.queryStars(minX - 0.8, maxX + 0.8, this.starsScratch);
       for (const star of stars) {
         if (this.collectedStarIds.has(star.id)) {
           continue;
@@ -365,11 +374,22 @@ export class MatchSimulation {
     }
 
     // 3. Finish line checks (ordered by progress for fair tie-breaking).
-    const finishersThisTick = this.racers
-      .filter((r) => !r.finished && r.x >= this.course.lengthM)
-      .sort((a, b) => b.x - a.x || a.racerId - b.racerId);
+    this.finishersScratch.length = 0;
+    for (let i = 0; i < this.racers.length; i += 1) {
+      const r = this.racers[i];
+      if (r !== undefined && !r.finished && r.x >= this.course.lengthM) {
+        this.finishersScratch.push(r);
+      }
+    }
+    if (this.finishersScratch.length > 1) {
+      this.finishersScratch.sort((a, b) => b.x - a.x || a.racerId - b.racerId);
+    }
 
-    for (const finisher of finishersThisTick) {
+    for (let i = 0; i < this.finishersScratch.length; i += 1) {
+      const finisher = this.finishersScratch[i];
+      if (finisher === undefined) {
+        continue;
+      }
       this.finishedCount += 1;
       finisher.finished = true;
       finisher.x = this.course.lengthM;

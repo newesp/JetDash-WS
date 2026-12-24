@@ -2,7 +2,7 @@
   "ver": "1.0.8",
   "importer": "auto-atlas",
   "imported": true,
-  "uuid": "9d4f2b10-5c8a-4e92-b110-jetdashatlas1",
+  "uuid": "9d4f2b10-5c8a-4e92-b110-8b2c3d4e5f6a",
   "files": [
     ".json"
   ],
@@ -21,9 +21,12 @@
     "paddingBleed": true,
     "filterUnused": true,
     "removeTextureInBundle": true,
-    "removeImageInBundle": false,
+    "removeImageInBundle": true,
     "removeSpriteAtlasInBundle": false,
-    "compressSettings": {},
+    "compressSettings": {
+      "useCompressTexture": true,
+      "presetId": "fbOj08DwBHtICt2WI0YaLc"
+    },
     "textureSetting": {
       "wrapModeS": "repeat",
       "wrapModeT": "repeat",

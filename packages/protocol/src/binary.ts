@@ -19,6 +19,10 @@ export class BinaryWriter {
     return this.cursor;
   }
 
+  public reset(): void {
+    this.cursor = 0;
+  }
+
   private ensureCapacity(extraBytes: number): void {
     const required = this.cursor + extraBytes;
     if (required <= this.buffer.byteLength) {

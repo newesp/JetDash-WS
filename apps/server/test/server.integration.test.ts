@@ -322,4 +322,34 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       await publicPlayer.close();
     }
   }, 10_000);
+
+  it('abandons an empty all-bot match after reconnect grace period expires', async () => {
+    server = createJetDashServer({
+      port: 0,
+      silentLogs: true,
+      roomConfig: {
+        countdownMs: 80,
+        courseLengthM: 2000,
+        reconnectGraceMs: 120,
+      },
+    });
+    const { port } = await server.start();
+
+    const solo = await connectClient(port);
+    try {
+      solo.send({ kind: 'joinRoom', nickname: '離線玩家', characterId: 0, reconnectToken: '' });
+      await solo.waitFor((m) => m.kind === 'roomState' && m.phase === MatchPhase.RACING);
+      expect(server.getStats().activeRooms).toBe(1);
+
+      await solo.close();
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 260);
+      });
+      expect(server.getStats().activeRooms).toBe(0);
+      expect(server.getStats().connectedPlayers).toBe(0);
+    } finally {
+      await solo.close();
+    }
+  });
 });

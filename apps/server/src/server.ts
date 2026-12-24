@@ -1,9 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import {
+  HEADER_MSG_TYPE_OFFSET,
+  MsgType,
   PacketFramer,
   ServerErrorCode,
   encodePacket,
+  writePacketSeq,
   type ProtocolMessage,
 } from '@jetdash/protocol';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
@@ -26,6 +29,8 @@ export interface JetDashServerHandle {
   getLeaderboard(): readonly LeaderboardEntry[];
   getStats(): RoomStats;
 }
+
+const MAX_SNAPSHOT_BUFFERED_BYTES = 64 * 1024;
 
 function rawDataToUint8Array(data: RawData): Uint8Array | undefined {
   if (Buffer.isBuffer(data)) {
@@ -108,12 +113,31 @@ export function createJetDashServer(options: JetDashServerOptions = {}): JetDash
       if (socket.readyState !== WebSocket.OPEN) {
         return;
       }
+      if (message.kind === 'matchSnapshot' && socket.bufferedAmount > MAX_SNAPSHOT_BUFFERED_BYTES) {
+        return;
+      }
       outboundSeq = (outboundSeq + 1) >>> 0;
       const frame = encodePacket(message, outboundSeq);
       socket.send(frame, { binary: true });
     };
 
-    const sink = { id: connectionId, send: sendPacket };
+    const sendEncoded = (template: Uint8Array, canMutate: boolean): void => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      if (
+        template[HEADER_MSG_TYPE_OFFSET] === MsgType.MATCH_SNAPSHOT &&
+        socket.bufferedAmount > MAX_SNAPSHOT_BUFFERED_BYTES
+      ) {
+        return;
+      }
+      outboundSeq = (outboundSeq + 1) >>> 0;
+      const frame = canMutate ? template : template.slice();
+      writePacketSeq(frame, outboundSeq);
+      socket.send(frame, { binary: true });
+    };
+
+    const sink = { id: connectionId, send: sendPacket, sendEncoded };
 
     socket.on('message', (data: RawData, isBinary: boolean) => {
       if (!isBinary) {

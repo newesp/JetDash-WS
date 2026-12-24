@@ -2,11 +2,11 @@
   "__version__": "1.3.9",
   "common": {
     "name": "JetDash-WS",
-    "startScene": "4c2d8a10-91b7-4e65-a230-jetdashscene1",
+    "startScene": "4c2d8a10-91b7-4e65-a230-7a1b2c3d4e5f",
     "scenes": [
       {
         "url": "db://assets/scenes/Main.scene",
-        "uuid": "4c2d8a10-91b7-4e65-a230-jetdashscene1"
+        "uuid": "4c2d8a10-91b7-4e65-a230-7a1b2c3d4e5f"
       }
     ],
     "md5Cache": true,
@@ -16,5 +16,22 @@
   "web-mobile": {
     "orientation": "landscape",
     "embedWebDebugger": false
+  },
+  "textureCompressConfig": {
+    "userPreset": {
+      "fbOj08DwBHtICt2WI0YaLc": {
+        "name": "WebP",
+        "options": {
+          "web": {
+            "webp": {
+              "quality": 80
+            },
+            "png": {
+              "quality": 80
+            }
+          }
+        }
+      }
+    }
   }
 }

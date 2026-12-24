@@ -1,4 +1,5 @@
 import type { CourseIndex } from '../course/course-index.js';
+import type { HazardEntity, StarEntity } from '../course/types.js';
 import { SeededRng } from '../rng/seeded-rng.js';
 import type { RacerState } from '../simulation/types.js';
 
@@ -15,6 +16,8 @@ interface BotProfile {
 export class BotController {
   private readonly rng: SeededRng;
   private readonly profiles = new Map<number, BotProfile>();
+  private readonly hazardsScratch: HazardEntity[] = [];
+  private readonly starsScratch: StarEntity[] = [];
 
   public constructor(seed: number) {
     this.rng = new SeededRng(seed);
@@ -41,7 +44,11 @@ export class BotController {
     }
 
     const profile = this.getProfile(racer.racerId);
-    const hazards = courseIndex.queryHazards(racer.x + 1, racer.x + profile.lookaheadM);
+    const hazards = courseIndex.queryHazards(
+      racer.x + 1,
+      racer.x + profile.lookaheadM,
+      this.hazardsScratch,
+    );
     const upcomingHazard = hazards[0];
 
     if (upcomingHazard !== undefined) {
@@ -53,7 +60,7 @@ export class BotController {
       return racer.y < 1.0 && racer.vy < -3 && racer.energy > 0.45;
     }
 
-    const stars = courseIndex.queryStars(racer.x + 2, racer.x + 18);
+    const stars = courseIndex.queryStars(racer.x + 2, racer.x + 18, this.starsScratch);
     const targetStar = stars[0];
     if (
       targetStar !== undefined &&

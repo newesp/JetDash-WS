@@ -14,6 +14,7 @@ import {
   CHARACTER_COUNT,
   MatchPhase,
   ServerErrorCode,
+  encodePacket,
   isCharacterId,
   type CharacterId,
   type MatchPhaseValue,
@@ -26,6 +27,7 @@ import type { Logger } from './logger.js';
 export interface ClientSink {
   readonly id: string;
   send(message: ProtocolMessage): void;
+  sendEncoded?(template: Uint8Array, canMutate: boolean): void;
 }
 
 export interface GameRoomConfig {
@@ -54,7 +56,7 @@ interface Participant {
   reconnectToken: string;
   sink: ClientSink | undefined;
   connected: boolean;
-  latestInput: RacerInput;
+  latestInput: { inputSeq: number; jetpackHeld: boolean };
   disconnectTimer: NodeJS.Timeout | undefined;
 }
 
@@ -72,6 +74,9 @@ export class GameRoom {
   private readonly logger: Logger;
   private readonly participants = new Map<number, Participant>();
   private readonly tokenToRacerId = new Map<string, number>();
+  private readonly tickInputsScratch = new Map<number, RacerInput>();
+  private readonly broadcastSinksScratch: ClientSink[] = [];
+  private readonly onAbandoned: ((room: GameRoom) => void) | undefined;
 
   private nextRacerId = 1;
   private hostRacerId = 0;
@@ -91,12 +96,14 @@ export class GameRoom {
     leaderboard: LeaderboardStore,
     logger: Logger,
     roomCode = '',
+    onAbandoned?: (room: GameRoom) => void,
   ) {
     this.roomId = roomId;
     this.roomCode = roomCode;
     this.config = config;
     this.leaderboard = leaderboard;
     this.logger = logger;
+    this.onAbandoned = onAbandoned;
   }
 
   public get isPrivate(): boolean {
@@ -398,6 +405,15 @@ export class GameRoom {
       roomId: this.roomId,
       racerId,
     });
+    if (this.phase === MatchPhase.RACING && this.humanCount === 0) {
+      this.clearTickLoop();
+      this.phase = MatchPhase.FINISHED;
+      this.simulation = undefined;
+      this.botController = undefined;
+      this.logger.info('room.match_abandoned_empty', { roomId: this.roomId });
+      this.onAbandoned?.(this);
+      return;
+    }
     this.broadcastRoomState();
   }
 
@@ -475,19 +491,19 @@ export class GameRoom {
       return;
     }
 
-    const inputs = new Map<number, RacerInput>();
+    this.tickInputsScratch.clear();
     for (const participant of this.participants.values()) {
       if (participant.isBot) {
         const racerState = sim.getRacer(participant.racerId);
         const jetpackHeld =
           racerState !== undefined ? bots.decideJetpack(racerState, sim.courseIndex) : false;
-        inputs.set(participant.racerId, { inputSeq: sim.tick + 1, jetpackHeld });
-      } else {
-        inputs.set(participant.racerId, participant.latestInput);
+        participant.latestInput.inputSeq = sim.tick + 1;
+        participant.latestInput.jetpackHeld = jetpackHeld;
       }
+      this.tickInputsScratch.set(participant.racerId, participant.latestInput);
     }
 
-    const events = sim.step(inputs);
+    const events = sim.step(this.tickInputsScratch);
     for (const event of events) {
       this.broadcast(simulationEventToMessage(event));
     }
@@ -608,11 +624,41 @@ export class GameRoom {
   }
 
   private broadcast(message: ProtocolMessage): void {
+    this.broadcastSinksScratch.length = 0;
+    let hasEncodedSink = false;
     for (const participant of this.participants.values()) {
       if (participant.connected && participant.sink !== undefined) {
-        participant.sink.send(message);
+        this.broadcastSinksScratch.push(participant.sink);
+        if (participant.sink.sendEncoded !== undefined) {
+          hasEncodedSink = true;
+        }
       }
     }
+
+    const count = this.broadcastSinksScratch.length;
+    if (count === 0) {
+      return;
+    }
+
+    if (hasEncodedSink) {
+      const template = encodePacket(message, 0);
+      for (let i = 0; i < count; i += 1) {
+        const sink = this.broadcastSinksScratch[i];
+        if (sink === undefined) {
+          continue;
+        }
+        if (sink.sendEncoded !== undefined) {
+          sink.sendEncoded(template, i === count - 1);
+        } else {
+          sink.send(message);
+        }
+      }
+    } else {
+      for (let i = 0; i < count; i += 1) {
+        this.broadcastSinksScratch[i]?.send(message);
+      }
+    }
+    this.broadcastSinksScratch.length = 0;
   }
 
   private clearCountdown(): void {

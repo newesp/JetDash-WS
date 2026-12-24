@@ -64,6 +64,10 @@ export class AudioSynth {
 
     osc.connect(gain);
     gain.connect(this.ctx.destination);
+    osc.onended = (): void => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + durationSec);
   }

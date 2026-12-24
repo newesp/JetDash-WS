@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BASE_SPEED_X,
   ClientPredictor,
+  CourseIndex,
   FIXED_DT,
   MatchSimulation,
   RACER_HEIGHT,
@@ -9,9 +10,13 @@ import {
   STAR_SCORE_VALUE,
   SnapshotInterpolator,
   TAKEOFF_IMPULSE_VY,
+  generateCourse,
   stepRacerKinematics,
+  type BoostPadEntity,
+  type HazardEntity,
   type RacerInput,
   type RacerSetup,
+  type StarEntity,
 } from '../src/index.js';
 
 const twoRacers: readonly RacerSetup[] = [
@@ -266,5 +271,38 @@ describe('MatchSimulation & networking helpers', () => {
     const mid = sampled.get(1);
     expect(mid?.x).toBeCloseTo(15, 5);
     expect(mid?.y).toBeCloseTo(3, 5);
+
+    // Subsequent sample with advancing timestamp updates the reused snapshot slot cleanly.
+    const sampledLater = interpolator.sample(1275);
+    const later = sampledLater.get(1);
+    expect(later?.x).toBeCloseTo(17.5, 5);
+    expect(later?.y).toBeCloseTo(3.5, 5);
+  });
+
+  it('reuses caller-supplied output arrays cleanly in CourseIndex range queries', () => {
+    const course = generateCourse(123, 1000);
+    const index = new CourseIndex(course);
+
+    const hazardOut: HazardEntity[] = [];
+    const firstHazards = index.queryHazards(0, 400, hazardOut);
+    expect(firstHazards).toBe(hazardOut);
+    const firstHazardCount = hazardOut.length;
+    expect(firstHazardCount).toBeGreaterThan(0);
+
+    const emptyHazards = index.queryHazards(9999, 10000, hazardOut);
+    expect(emptyHazards).toBe(hazardOut);
+    expect(hazardOut).toHaveLength(0);
+
+    const padOut: BoostPadEntity[] = [];
+    index.queryBoostPads(0, 1000, padOut);
+    expect(padOut.length).toBeGreaterThan(0);
+    index.queryBoostPads(9999, 10000, padOut);
+    expect(padOut).toHaveLength(0);
+
+    const starOut: StarEntity[] = [];
+    index.queryStars(0, 1000, starOut);
+    expect(starOut.length).toBeGreaterThan(0);
+    index.queryStars(9999, 10000, starOut);
+    expect(starOut).toHaveLength(0);
   });
 });
