@@ -1,7 +1,7 @@
 import { Graphics, Node, UIOpacity } from 'cc';
-import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config.js';
-import { NodePoolManager } from '../core/NodePoolManager.js';
-import { CourseIndex, type CourseLayout, type HazardEntity } from '../vendor/game-core/index.js';
+import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config';
+import { NodePoolManager } from '../core/NodePoolManager';
+import { CourseIndex, type CourseLayout, type HazardEntity } from '../vendor/game-core/index';
 
 /**
  * Renders Hazards, Boost Pads, Stars, and the Finish Arch using CourseIndex

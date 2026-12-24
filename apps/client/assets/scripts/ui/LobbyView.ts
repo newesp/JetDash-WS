@@ -8,9 +8,9 @@ import {
   SpriteFrame,
   UITransform,
 } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor, pickRandomNickname } from '../config.js';
-import type { ConnectionState, LeaderboardEntryDto } from '../core/NetworkClient.js';
-import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index.js';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor, pickRandomNickname } from '../config';
+import type { ConnectionState, LeaderboardEntryDto } from '../core/NetworkClient';
+import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index';
 
 export interface LobbyCallbacks {
   readonly onJoinClick: (nickname: string, characterId: CharacterId) => void;
@@ -43,7 +43,7 @@ export class LobbyView {
     dim.addComponent(UITransform).setContentSize(DESIGN_WIDTH, DESIGN_HEIGHT);
     dim.addComponent(BlockInputEvents);
     const dg = dim.addComponent(Graphics);
-    dg.fillColor = hexColor('#0F172A', 68);
+    dg.fillColor = hexColor('#0F172A', 18);
     dg.rect(-DESIGN_WIDTH * 0.6, -DESIGN_HEIGHT * 0.6, DESIGN_WIDTH * 1.2, DESIGN_HEIGHT * 1.2);
     dg.fill();
     this.root.addChild(dim);
@@ -74,7 +74,6 @@ export class LobbyView {
       30,
     );
     card.addChild(statusNode);
-    this.setConnectionState('connecting', 0);
 
     // Title
     const titleNode = new Node('Title');
@@ -113,7 +112,6 @@ export class LobbyView {
       spNode.addComponent(UITransform).setContentSize(68, 68);
       const sp = spNode.addComponent(Sprite);
       sp.sizeMode = Sprite.SizeMode.CUSTOM;
-      spNode.active = false;
       slotNode.addChild(spNode);
       this.charSprites.set(meta.id, sp);
 
@@ -215,6 +213,7 @@ export class LobbyView {
       callbacks.onJoinClick(this.nickname, this.selectedCharacter);
     });
     card.addChild(startNode);
+    this.setConnectionState('connecting', 0);
   }
 
   public setVisible(visible: boolean): void {
@@ -225,8 +224,11 @@ export class LobbyView {
     for (const [id, frame] of frames) {
       const sp = this.charSprites.get(id);
       if (sp !== undefined) {
-        sp.spriteFrame = frame;
+        sp.node.layer = this.root.layer;
         sp.node.active = true;
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        sp.spriteFrame = frame;
+        sp.node.getComponent(UITransform)?.setContentSize(68, 68);
       }
     }
   }

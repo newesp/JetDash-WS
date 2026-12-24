@@ -11,5 +11,7 @@ apps/client/build
 apps/client/profiles
 apps/client/types
 *.pac
+*.meta
+
 
 

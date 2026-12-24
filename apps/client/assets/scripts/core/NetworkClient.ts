@@ -1,10 +1,10 @@
-import type { ClientEndpoints } from '../config.js';
+import type { ClientEndpoints } from '../config';
 import {
   PacketFramer,
   encodePacket,
   type CharacterId,
   type ProtocolMessage,
-} from '../vendor/protocol/index.js';
+} from '../vendor/protocol/index';
 
 export type ConnectionState =
   'idle' | 'connecting' | 'waking' | 'connected' | 'reconnecting' | 'offline';

@@ -1,6 +1,6 @@
-import { Button, Graphics, Label, Node, UITransform } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config.js';
-import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index.js';
+import { Button, Graphics, Label, Node, UITransform, view } from 'cc';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index';
 
 export interface HudRacerProgress {
   readonly racerId: number;
@@ -15,6 +15,13 @@ export interface HudRacerProgress {
  */
 export class HudView {
   public readonly root: Node;
+  private readonly rankNode: Node;
+  private readonly progNode: Node;
+  private readonly starNode: Node;
+  private readonly rttNode: Node;
+  private readonly muteNode: Node;
+  private readonly energyPill: Node;
+  private readonly hintNode: Node;
   private readonly rankLabel: Label;
   private readonly starLabel: Label;
   private readonly rttLabel: Label;
@@ -24,7 +31,7 @@ export class HudView {
   private readonly progressDots: Node[] = [];
   private readonly bannerLabel: Label;
   private readonly bannerBg: Node;
-  private readonly barWidth = 420;
+  private readonly barWidth = 340;
   private calloutTimer = 0;
 
   public constructor(parent: Node, onToggleMute: () => boolean) {
@@ -33,54 +40,62 @@ export class HudView {
     parent.addChild(this.root);
 
     // Top-left Rank pill
-    const rankNode = this.createPill(-DESIGN_WIDTH * 0.5 + 88, DESIGN_HEIGHT * 0.5 - 42, 130, 48);
-    this.rankLabel = this.createLabel(rankNode, '#1 / 6', 22, PALETTE.accentPink, true, 120, 40);
+    this.rankNode = this.createPill(-DESIGN_WIDTH * 0.5 + 88, DESIGN_HEIGHT * 0.5 - 42, 130, 48);
+    this.rankLabel = this.createLabel(
+      this.rankNode,
+      '#1 / 6',
+      22,
+      PALETTE.accentPink,
+      true,
+      120,
+      40,
+    );
 
     // Top-center Progress bar
-    const progNode = new Node('ProgressBar');
-    progNode.setPosition(0, DESIGN_HEIGHT * 0.5 - 42, 0);
-    const pg = progNode.addComponent(Graphics);
+    this.progNode = new Node('ProgressBar');
+    this.progNode.setPosition(0, DESIGN_HEIGHT * 0.5 - 42, 0);
+    const pg = this.progNode.addComponent(Graphics);
     pg.fillColor = hexColor('#FFFFFF', 225);
     pg.roundRect(-this.barWidth * 0.5, -10, this.barWidth, 20, 10);
     pg.fill();
 
     const fillNode = new Node('ProgressFill');
     this.progressFill = fillNode.addComponent(Graphics);
-    progNode.addChild(fillNode);
+    this.progNode.addChild(fillNode);
 
     for (let i = 0; i < 6; i += 1) {
       const dot = new Node(`Dot_${String(i)}`);
       dot.addComponent(Graphics);
       dot.active = false;
-      progNode.addChild(dot);
+      this.progNode.addChild(dot);
       this.progressDots.push(dot);
     }
-    this.root.addChild(progNode);
+    this.root.addChild(this.progNode);
 
     // Top-right Stars + RTT + Mute
-    const starNode = this.createPill(DESIGN_WIDTH * 0.5 - 245, DESIGN_HEIGHT * 0.5 - 42, 108, 44);
-    this.starLabel = this.createLabel(starNode, '★ 0', 18, PALETTE.accentAmber, true, 96, 36);
+    this.starNode = this.createPill(DESIGN_WIDTH * 0.5 - 245, DESIGN_HEIGHT * 0.5 - 42, 108, 44);
+    this.starLabel = this.createLabel(this.starNode, '★ 0', 18, PALETTE.accentAmber, true, 96, 36);
 
-    const rttNode = this.createPill(DESIGN_WIDTH * 0.5 - 134, DESIGN_HEIGHT * 0.5 - 42, 92, 44);
-    this.rttLabel = this.createLabel(rttNode, '-- ms', 14, PALETTE.accentMint, true, 82, 34);
+    this.rttNode = this.createPill(DESIGN_WIDTH * 0.5 - 134, DESIGN_HEIGHT * 0.5 - 42, 92, 44);
+    this.rttLabel = this.createLabel(this.rttNode, '-- ms', 14, PALETTE.accentMint, true, 82, 34);
 
-    const muteNode = this.createPill(DESIGN_WIDTH * 0.5 - 50, DESIGN_HEIGHT * 0.5 - 42, 52, 44);
-    this.muteLabel = this.createLabel(muteNode, '🔊', 20, PALETTE.inkDark, false, 48, 36);
-    const muteBtn = muteNode.addComponent(Button);
+    this.muteNode = this.createPill(DESIGN_WIDTH * 0.5 - 50, DESIGN_HEIGHT * 0.5 - 42, 52, 44);
+    this.muteLabel = this.createLabel(this.muteNode, '🔊', 20, PALETTE.inkDark, false, 48, 36);
+    const muteBtn = this.muteNode.addComponent(Button);
     muteBtn.transition = Button.Transition.SCALE;
-    muteNode.on(Button.EventType.CLICK, () => {
+    this.muteNode.on(Button.EventType.CLICK, () => {
       const muted = onToggleMute();
       this.muteLabel.string = muted ? '🔇' : '🔊';
     });
 
     // Bottom-left Jetpack Energy gauge
-    const energyPill = this.createPill(
+    this.energyPill = this.createPill(
       -DESIGN_WIDTH * 0.5 + 150,
       -DESIGN_HEIGHT * 0.5 + 48,
       250,
       42,
     );
-    this.createLabel(energyPill, '噴射', 14, PALETTE.inkDark, true, 48, 28).node.setPosition(
+    this.createLabel(this.energyPill, '噴射', 14, PALETTE.inkDark, true, 48, 28).node.setPosition(
       -88,
       0,
       0,
@@ -93,17 +108,19 @@ export class HudView {
     bg.fill();
     this.energyBar = new Node('EnergyFill').addComponent(Graphics);
     barBg.addChild(this.energyBar.node);
-    energyPill.addChild(barBg);
+    this.energyPill.addChild(barBg);
 
     // Bottom-right subtle hint
-    const hintNode = new Node('InputHint');
-    hintNode.setPosition(DESIGN_WIDTH * 0.5 - 165, -DESIGN_HEIGHT * 0.5 + 48, 0);
-    const hg = hintNode.addComponent(Graphics);
+    this.hintNode = new Node('InputHint');
+    this.hintNode.setPosition(DESIGN_WIDTH * 0.5 - 165, -DESIGN_HEIGHT * 0.5 + 48, 0);
+    const hg = this.hintNode.addComponent(Graphics);
     hg.fillColor = hexColor(PALETTE.inkDark, 140);
     hg.roundRect(-130, -18, 260, 36, 18);
     hg.fill();
-    this.createLabel(hintNode, '空白鍵 / 長按畫面噴射', 14, '#FFFFFF', true, 240, 28);
-    this.root.addChild(hintNode);
+    this.createLabel(this.hintNode, '空白鍵 / 長按畫面噴射', 14, '#FFFFFF', true, 240, 28);
+    this.root.addChild(this.hintNode);
+
+    this.layoutResponsive();
 
     // Center Countdown / Callout banner
     this.bannerBg = new Node('Banner');
@@ -141,6 +158,7 @@ export class HudView {
     rttMs: number,
     progressList: readonly HudRacerProgress[],
   ): void {
+    this.layoutResponsive();
     if (this.calloutTimer > 0) {
       this.calloutTimer -= dt;
       if (this.calloutTimer <= 0) {
@@ -197,6 +215,22 @@ export class HudView {
         dg.stroke();
       }
     }
+  }
+
+  private layoutResponsive(): void {
+    const visible = view.getVisibleSize();
+    const halfW = Math.max(460, visible.width * 0.5);
+    const halfH = Math.max(300, visible.height * 0.5);
+    const topY = halfH - 42;
+    const bottomY = -halfH + 46;
+
+    this.rankNode.setPosition(-halfW + 82, topY, 0);
+    this.progNode.setPosition(-30, topY, 0);
+    this.starNode.setPosition(halfW - 238, topY, 0);
+    this.rttNode.setPosition(halfW - 128, topY, 0);
+    this.muteNode.setPosition(halfW - 44, topY, 0);
+    this.energyPill.setPosition(-halfW + 142, bottomY, 0);
+    this.hintNode.setPosition(halfW - 148, bottomY, 0);
   }
 
   private createPill(x: number, y: number, w: number, h: number): Node {

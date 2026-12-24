@@ -1,5 +1,5 @@
 import { Node } from 'cc';
-import { ObjectPool } from '../vendor/game-core/index.js';
+import { ObjectPool } from '../vendor/game-core/index';
 
 export interface NodePoolOptions {
   readonly factory: () => Node;

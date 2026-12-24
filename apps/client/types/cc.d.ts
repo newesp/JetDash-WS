@@ -26,6 +26,14 @@ declare module 'cc' {
     public constructor(width?: number, height?: number);
   }
 
+  export class Rect {
+    public x: number;
+    public y: number;
+    public width: number;
+    public height: number;
+    public constructor(x?: number, y?: number, width?: number, height?: number);
+  }
+
   export class Vec3 {
     public x: number;
     public y: number;
@@ -72,8 +80,23 @@ declare module 'cc' {
 
   export class Asset {}
 
+  export class ImageAsset extends Asset {}
+
+  export class Texture2D extends Asset {
+    public readonly width: number;
+    public readonly height: number;
+  }
+
   export class SpriteFrame extends Asset {
     public readonly originalSize: Readonly<Size>;
+    public texture: Texture2D | null;
+    public packable: boolean;
+    public reset(info?: {
+      readonly texture?: Texture2D;
+      readonly originalSize?: Size;
+      readonly rect?: Rect;
+    }): void;
+    public static createWithImage(imageAsset: ImageAsset): SpriteFrame;
   }
 
   export class Component {
@@ -89,6 +112,7 @@ declare module 'cc' {
   export class Node {
     public name: string;
     public active: boolean;
+    public layer: number;
     public parent: Node | null;
     public readonly children: readonly Node[];
     public static readonly EventType: typeof NodeEventType;

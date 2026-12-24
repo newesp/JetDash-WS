@@ -1,6 +1,6 @@
 import { Component, Node, ResolutionPolicy, UITransform, _decorator, view } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH } from './config.js';
-import { JetDashGameController } from './JetDashGameController.js';
+import { DESIGN_HEIGHT, DESIGN_WIDTH } from './config';
+import { JetDashGameController } from './JetDashGameController';
 
 const { ccclass } = _decorator;
 
@@ -36,10 +36,13 @@ export class JetDashBootstrap extends Component {
       result,
       touchStage,
     });
+
+    this.syncLayerTree(this.node, this.node.layer);
   }
 
   protected override update(dt: number): void {
     this.controller?.tick(dt);
+    this.syncLayerTree(this.node, this.node.layer);
   }
 
   protected override onDestroy(): void {
@@ -49,7 +52,19 @@ export class JetDashBootstrap extends Component {
 
   private createLayer(name: string): Node {
     const node = new Node(name);
+    node.layer = this.node.layer;
     this.node.addChild(node);
     return node;
+  }
+
+  private syncLayerTree(root: Node, targetLayer: number): void {
+    for (const child of root.children) {
+      if (child.layer !== targetLayer) {
+        child.layer = targetLayer;
+      }
+      if (child.children.length > 0) {
+        this.syncLayerTree(child, targetLayer);
+      }
+    }
   }
 }

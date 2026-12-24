@@ -25,8 +25,13 @@ async function listTsFiles(dir) {
 
 function rewriteProtocolImports(source, relPath) {
   const depth = relPath.split(/[/\\]/).length;
-  const prefix = '../'.repeat(depth) + 'protocol/index.js';
+  const prefix = '../'.repeat(depth) + 'protocol/index';
   return source.replaceAll("'@jetdash/protocol'", `'${prefix}'`);
+}
+
+function stripRelativeJsExtensions(source) {
+  // Cocos Creator 3.8 SystemJS resolves extensionless relative TS imports.
+  return source.replace(/(from\s+['"]\.\.?\/[^'"]+)\.js(['"])/g, '$1$2');
 }
 
 async function syncPackage(srcDir, destDir, rewrite) {
@@ -39,6 +44,7 @@ async function syncPackage(srcDir, destDir, rewrite) {
     if (rewrite) {
       content = rewriteProtocolImports(content, relPath);
     }
+    content = stripRelativeJsExtensions(content);
     await writeFile(outPath, `${HEADER}${content}`, 'utf8');
   }
   return files.length;

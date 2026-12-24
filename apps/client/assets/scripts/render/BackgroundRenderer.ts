@@ -6,7 +6,7 @@ import {
   TRACK_GROUND_OFFSET_Y,
   WORLD_PX_PER_METER,
   hexColor,
-} from '../config.js';
+} from '../config';
 
 interface CloudSlot {
   readonly node: Node;

@@ -1,26 +1,21 @@
 import { EventKeyboard, Input, KeyCode, Node, input } from 'cc';
-import {
-  CAMERA_PLAYER_OFFSET_X,
-  PALETTE,
-  WORLD_PX_PER_METER,
-  resolveClientConfig,
-} from './config.js';
-import { AudioSynth } from './core/AudioSynth.js';
-import { NetworkClient } from './core/NetworkClient.js';
-import { loadRacerSprites } from './core/ResourceLoader.js';
-import { BackgroundRenderer } from './render/BackgroundRenderer.js';
-import { CourseRenderer } from './render/CourseRenderer.js';
-import { RacerView, type RacerRenderState } from './render/RacerView.js';
-import { HudView, type HudRacerProgress } from './ui/HudView.js';
-import { LobbyView } from './ui/LobbyView.js';
-import { ResultView } from './ui/ResultView.js';
+import { CAMERA_PLAYER_OFFSET_X, PALETTE, WORLD_PX_PER_METER, resolveClientConfig } from './config';
+import { AudioSynth } from './core/AudioSynth';
+import { NetworkClient } from './core/NetworkClient';
+import { loadRacerSprites } from './core/ResourceLoader';
+import { BackgroundRenderer } from './render/BackgroundRenderer';
+import { CourseRenderer } from './render/CourseRenderer';
+import { RacerView, type RacerRenderState } from './render/RacerView';
+import { HudView, type HudRacerProgress } from './ui/HudView';
+import { LobbyView } from './ui/LobbyView';
+import { ResultView } from './ui/ResultView';
 import {
   ClientPredictor,
   FIXED_DT,
   SnapshotInterpolator,
   generateCourse,
   type RacerState,
-} from './vendor/game-core/index.js';
+} from './vendor/game-core/index';
 import {
   MatchEventType,
   MatchPhase,
@@ -29,7 +24,7 @@ import {
   type MatchPhaseValue,
   type ProtocolMessage,
   type RacerProfile,
-} from './vendor/protocol/index.js';
+} from './vendor/protocol/index';
 
 export interface SceneLayers {
   readonly background: Node;
@@ -154,7 +149,7 @@ export class JetDashGameController {
       const remote = sampled.get(racerId);
       if (isLocal && this.predictor !== null) {
         const pose = this.predictor.pose;
-        this.cameraX = pose.x + CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
+        this.cameraX = pose.x - CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
         renderStates.push({
           racerId,
           characterId: profile.characterId,

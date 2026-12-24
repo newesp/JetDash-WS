@@ -8,8 +8,8 @@ import {
   SpriteFrame,
   UITransform,
 } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config.js';
-import type { CharacterId, MatchResultEntry } from '../vendor/protocol/index.js';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import type { CharacterId, MatchResultEntry } from '../vendor/protocol/index';
 
 export interface ResultCallbacks {
   readonly onRematch: () => void;
@@ -160,8 +160,11 @@ export class ResultView {
       scoreLabel.string = `${String(entry.score)} 分`;
       const frame = this.spriteFrames.get(entry.characterId);
       if (frame !== undefined) {
-        sprite.spriteFrame = frame;
+        sprite.node.layer = this.root.layer;
         sprite.node.active = true;
+        sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+        sprite.spriteFrame = frame;
+        sprite.node.getComponent(UITransform)?.setContentSize(82, 82);
       } else {
         sprite.node.active = false;
       }

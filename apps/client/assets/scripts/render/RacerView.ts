@@ -1,7 +1,7 @@
 import { Graphics, Label, Node, Sprite, SpriteFrame, UIOpacity, UITransform } from 'cc';
-import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config.js';
-import { NodePoolManager } from '../core/NodePoolManager.js';
-import { CHARACTER_ROSTER, RacerFlag, type CharacterId } from '../vendor/protocol/index.js';
+import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config';
+import { NodePoolManager } from '../core/NodePoolManager';
+import { CHARACTER_ROSTER, RacerFlag, type CharacterId } from '../vendor/protocol/index';
 
 export interface RacerRenderState {
   readonly racerId: number;
@@ -323,8 +323,11 @@ export class RacerView {
   private applySprite(slot: RacerVisualSlot, characterId: CharacterId): void {
     const frame = this.sprites.get(characterId);
     if (frame !== undefined) {
-      slot.sprite.spriteFrame = frame;
+      slot.sprite.node.layer = this.racerLayer.layer;
       slot.sprite.node.active = true;
+      slot.sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      slot.sprite.spriteFrame = frame;
+      slot.sprite.node.getComponent(UITransform)?.setContentSize(88, 88);
       slot.fallback.active = false;
     } else {
       slot.sprite.node.active = false;
