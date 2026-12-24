@@ -1,0 +1,110 @@
+/**
+ * Lightweight zero-asset Web Audio API synthesizer for playful arcade SFX.
+ * Gracefully degrades to no-op if audio is blocked or unsupported.
+ */
+export class AudioSynth {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+  private lastJetTickMs = 0;
+
+  public get isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  public toggleMute(): boolean {
+    this.muted = !this.muted;
+    return this.muted;
+  }
+
+  public unlock(): void {
+    const globalObj = globalThis as {
+      readonly AudioContext?: new () => AudioContext;
+      readonly webkitAudioContext?: new () => AudioContext;
+    };
+    if (this.ctx === null) {
+      const Ctor = globalObj.AudioContext ?? globalObj.webkitAudioContext;
+      if (Ctor === undefined) {
+        return;
+      }
+      try {
+        this.ctx = new Ctor();
+      } catch {
+        this.ctx = null;
+        return;
+      }
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private playTone(
+    freqStart: number,
+    freqEnd: number,
+    durationSec: number,
+    volume: number,
+    type: OscillatorType,
+  ): void {
+    if (this.muted || this.ctx === null || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationSec);
+  }
+
+  public playStar(): void {
+    this.playTone(760, 1280, 0.14, 0.08, 'triangle');
+  }
+
+  public playBoost(): void {
+    this.playTone(280, 880, 0.24, 0.09, 'sawtooth');
+  }
+
+  public playStomp(): void {
+    this.playTone(220, 560, 0.18, 0.12, 'square');
+  }
+
+  public playHazard(): void {
+    this.playTone(240, 85, 0.22, 0.11, 'sawtooth');
+  }
+
+  public playCountdown(isGo: boolean): void {
+    if (isGo) {
+      this.playTone(660, 990, 0.26, 0.1, 'triangle');
+    } else {
+      this.playTone(440, 440, 0.12, 0.07, 'sine');
+    }
+  }
+
+  public playFinish(): void {
+    this.playTone(523, 784, 0.2, 0.09, 'triangle');
+    setTimeout(() => {
+      this.playTone(784, 1046, 0.3, 0.1, 'triangle');
+    }, 130);
+  }
+
+  public playJetpackTick(): void {
+    const now = Date.now();
+    if (now - this.lastJetTickMs < 95) {
+      return;
+    }
+    this.lastJetTickMs = now;
+    this.playTone(130, 95, 0.07, 0.03, 'triangle');
+  }
+}

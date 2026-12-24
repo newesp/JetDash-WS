@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: jetdash-ws-server
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @jetdash/protocol build && pnpm --filter @jetdash/game-core build && pnpm --filter @jetdash/server build
+    startCommand: node apps/server/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        value: '*'

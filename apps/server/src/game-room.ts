@@ -1,0 +1,559 @@
+import { randomBytes, randomInt } from 'node:crypto';
+import {
+  BOT_DISPLAY_NAMES,
+  BotController,
+  DEFAULT_COURSE_LENGTH_M,
+  FIXED_TICK_RATE,
+  MAX_RACERS_PER_MATCH,
+  MatchSimulation,
+  simulationEventToMessage,
+  type RacerInput,
+  type RacerSetup,
+} from '@jetdash/game-core';
+import {
+  CHARACTER_COUNT,
+  MatchPhase,
+  isCharacterId,
+  type CharacterId,
+  type MatchPhaseValue,
+  type ProtocolMessage,
+  type RacerProfile,
+} from '@jetdash/protocol';
+import type { LeaderboardStore } from './leaderboard.js';
+import type { Logger } from './logger.js';
+
+export interface ClientSink {
+  readonly id: string;
+  send(message: ProtocolMessage): void;
+}
+
+export interface GameRoomConfig {
+  readonly maxRacers: number;
+  readonly countdownMs: number;
+  readonly courseLengthM: number;
+  readonly reconnectGraceMs: number;
+  readonly matchMaxDurationMs: number;
+  readonly tickRate: number;
+}
+
+export const DEFAULT_ROOM_CONFIG: GameRoomConfig = {
+  maxRacers: MAX_RACERS_PER_MATCH,
+  countdownMs: 3000,
+  courseLengthM: DEFAULT_COURSE_LENGTH_M,
+  reconnectGraceMs: 10_000,
+  matchMaxDurationMs: 90_000,
+  tickRate: FIXED_TICK_RATE,
+};
+
+interface Participant {
+  readonly racerId: number;
+  characterId: CharacterId;
+  nickname: string;
+  isBot: boolean;
+  reconnectToken: string;
+  sink: ClientSink | undefined;
+  connected: boolean;
+  latestInput: RacerInput;
+  disconnectTimer: NodeJS.Timeout | undefined;
+}
+
+export interface JoinOutcome {
+  readonly racerId: number;
+  readonly reconnectToken: string;
+  readonly reconnected: boolean;
+}
+
+export class GameRoom {
+  public readonly roomId: string;
+  private readonly config: GameRoomConfig;
+  private readonly leaderboard: LeaderboardStore;
+  private readonly logger: Logger;
+  private readonly participants = new Map<number, Participant>();
+  private readonly tokenToRacerId = new Map<string, number>();
+
+  private nextRacerId = 1;
+  private phase: MatchPhaseValue = MatchPhase.WAITING;
+  private courseSeed = randomInt(1, 0x7fffffff);
+  private countdownTimer: NodeJS.Timeout | undefined;
+  private countdownEndsAtMs = 0;
+  private tickInterval: NodeJS.Timeout | undefined;
+  private simulation: MatchSimulation | undefined;
+  private botController: BotController | undefined;
+  private destroyed = false;
+
+  public constructor(
+    roomId: string,
+    config: GameRoomConfig,
+    leaderboard: LeaderboardStore,
+    logger: Logger,
+  ) {
+    this.roomId = roomId;
+    this.config = config;
+    this.leaderboard = leaderboard;
+    this.logger = logger;
+  }
+
+  public get currentPhase(): MatchPhaseValue {
+    return this.phase;
+  }
+
+  public get humanCount(): number {
+    let count = 0;
+    for (const p of this.participants.values()) {
+      if (!p.isBot) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public get connectedHumanCount(): number {
+    let count = 0;
+    for (const p of this.participants.values()) {
+      if (!p.isBot && p.connected) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public get canAcceptNewPlayer(): boolean {
+    return (
+      !this.destroyed &&
+      (this.phase === MatchPhase.WAITING || this.phase === MatchPhase.COUNTDOWN) &&
+      this.participants.size < this.config.maxRacers
+    );
+  }
+
+  public hasReconnectToken(token: string): boolean {
+    if (token.length === 0 || this.destroyed) {
+      return false;
+    }
+    const racerId = this.tokenToRacerId.get(token);
+    if (racerId === undefined) {
+      return false;
+    }
+    const participant = this.participants.get(racerId);
+    return participant !== undefined && !participant.isBot;
+  }
+
+  public addPlayer(sink: ClientSink, nickname: string, characterId: CharacterId): JoinOutcome {
+    const racerId = this.nextRacerId;
+    this.nextRacerId += 1;
+    const reconnectToken = randomBytes(12).toString('hex');
+
+    const participant: Participant = {
+      racerId,
+      characterId,
+      nickname: sanitizeNickname(nickname, racerId),
+      isBot: false,
+      reconnectToken,
+      sink,
+      connected: true,
+      latestInput: { inputSeq: 0, jetpackHeld: false },
+      disconnectTimer: undefined,
+    };
+
+    this.participants.set(racerId, participant);
+    this.tokenToRacerId.set(reconnectToken, racerId);
+
+    this.sendWelcome(participant, false);
+    this.logger.info('room.player_joined', {
+      roomId: this.roomId,
+      racerId,
+      characterId,
+      phase: this.phase,
+    });
+
+    if (this.phase === MatchPhase.WAITING) {
+      this.startCountdown();
+    } else {
+      this.broadcastRoomState();
+    }
+
+    if (this.phase === MatchPhase.COUNTDOWN && this.participants.size >= this.config.maxRacers) {
+      this.startMatch();
+    }
+
+    return { racerId, reconnectToken, reconnected: false };
+  }
+
+  public reconnectPlayer(sink: ClientSink, reconnectToken: string): JoinOutcome | undefined {
+    const racerId = this.tokenToRacerId.get(reconnectToken);
+    if (racerId === undefined) {
+      return undefined;
+    }
+    const participant = this.participants.get(racerId);
+    if (participant === undefined || participant.isBot) {
+      return undefined;
+    }
+
+    if (participant.disconnectTimer !== undefined) {
+      clearTimeout(participant.disconnectTimer);
+      participant.disconnectTimer = undefined;
+    }
+
+    participant.sink = sink;
+    participant.connected = true;
+
+    this.sendWelcome(participant, true);
+    sink.send(this.buildRoomStateMessage());
+
+    if (this.simulation !== undefined && this.phase === MatchPhase.RACING) {
+      sink.send(this.simulation.toSnapshot());
+    } else if (this.simulation !== undefined && this.phase === MatchPhase.FINISHED) {
+      sink.send({
+        kind: 'matchResult',
+        elapsedMs: this.simulation.elapsedMs,
+        entries: this.simulation.computeResults(),
+      });
+    }
+
+    this.logger.info('room.player_reconnected', {
+      roomId: this.roomId,
+      racerId,
+      phase: this.phase,
+    });
+
+    return { racerId, reconnectToken, reconnected: true };
+  }
+
+  public handleInput(racerId: number, inputSeq: number, jetpackHeld: boolean): void {
+    const participant = this.participants.get(racerId);
+    if (participant === undefined || participant.isBot || this.phase !== MatchPhase.RACING) {
+      return;
+    }
+    if (inputSeq >= participant.latestInput.inputSeq) {
+      participant.latestInput = { inputSeq, jetpackHeld };
+    }
+  }
+
+  public handleDisconnect(racerId: number): void {
+    const participant = this.participants.get(racerId);
+    if (participant === undefined || participant.isBot) {
+      return;
+    }
+
+    participant.connected = false;
+    participant.sink = undefined;
+    participant.latestInput = {
+      inputSeq: participant.latestInput.inputSeq,
+      jetpackHeld: false,
+    };
+
+    if (this.phase === MatchPhase.RACING) {
+      if (participant.disconnectTimer !== undefined) {
+        clearTimeout(participant.disconnectTimer);
+      }
+      participant.disconnectTimer = setTimeout(() => {
+        participant.disconnectTimer = undefined;
+        this.convertToBot(racerId);
+      }, this.config.reconnectGraceMs);
+      this.logger.info('room.player_grace_started', {
+        roomId: this.roomId,
+        racerId,
+        graceMs: this.config.reconnectGraceMs,
+      });
+      return;
+    }
+
+    if (this.phase === MatchPhase.WAITING || this.phase === MatchPhase.COUNTDOWN) {
+      this.tokenToRacerId.delete(participant.reconnectToken);
+      this.participants.delete(racerId);
+      if (this.connectedHumanCount === 0) {
+        this.clearCountdown();
+        this.phase = MatchPhase.WAITING;
+      } else {
+        this.broadcastRoomState();
+      }
+    }
+  }
+
+  public handleRematch(racerId: number): void {
+    if (this.destroyed || this.phase !== MatchPhase.FINISHED) {
+      return;
+    }
+    const requester = this.participants.get(racerId);
+    if (requester === undefined || !requester.connected) {
+      return;
+    }
+
+    // Drop bots and disconnected humans, keep connected humans for the new Match.
+    for (const [id, participant] of this.participants) {
+      if (participant.disconnectTimer !== undefined) {
+        clearTimeout(participant.disconnectTimer);
+        participant.disconnectTimer = undefined;
+      }
+      if (participant.isBot || !participant.connected) {
+        this.tokenToRacerId.delete(participant.reconnectToken);
+        this.participants.delete(id);
+      } else {
+        participant.latestInput = { inputSeq: 0, jetpackHeld: false };
+      }
+    }
+
+    this.simulation = undefined;
+    this.botController = undefined;
+    this.courseSeed = randomInt(1, 0x7fffffff);
+    this.startCountdown();
+  }
+
+  public destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    this.clearCountdown();
+    this.clearTickLoop();
+    for (const participant of this.participants.values()) {
+      if (participant.disconnectTimer !== undefined) {
+        clearTimeout(participant.disconnectTimer);
+        participant.disconnectTimer = undefined;
+      }
+      participant.sink = undefined;
+    }
+    this.participants.clear();
+    this.tokenToRacerId.clear();
+  }
+
+  private convertToBot(racerId: number): void {
+    const participant = this.participants.get(racerId);
+    if (participant === undefined || participant.connected || this.destroyed) {
+      return;
+    }
+    participant.isBot = true;
+    this.tokenToRacerId.delete(participant.reconnectToken);
+    const simRacer = this.simulation?.getRacer(racerId);
+    if (simRacer !== undefined) {
+      simRacer.isBot = true;
+    }
+    this.logger.info('room.player_converted_to_bot', {
+      roomId: this.roomId,
+      racerId,
+    });
+    this.broadcastRoomState();
+  }
+
+  private startCountdown(): void {
+    this.clearCountdown();
+    this.phase = MatchPhase.COUNTDOWN;
+    this.countdownEndsAtMs = Date.now() + this.config.countdownMs;
+    this.broadcastRoomState();
+
+    this.countdownTimer = setTimeout(() => {
+      this.countdownTimer = undefined;
+      this.startMatch();
+    }, this.config.countdownMs);
+  }
+
+  private startMatch(): void {
+    if (this.destroyed || this.phase === MatchPhase.RACING) {
+      return;
+    }
+    this.clearCountdown();
+    this.backfillBots();
+
+    const setups: RacerSetup[] = [];
+    for (const participant of this.participants.values()) {
+      setups.push({
+        racerId: participant.racerId,
+        characterId: participant.characterId,
+        isBot: participant.isBot,
+        nickname: participant.nickname,
+      });
+    }
+
+    this.simulation = new MatchSimulation({
+      courseSeed: this.courseSeed,
+      courseLengthM: this.config.courseLengthM,
+      racers: setups,
+    });
+    this.botController = new BotController(this.courseSeed ^ 0x9e3779b9);
+    this.phase = MatchPhase.RACING;
+    this.countdownEndsAtMs = 0;
+
+    this.broadcastRoomState();
+    this.broadcast(this.simulation.toSnapshot());
+
+    const intervalMs = Math.max(10, Math.round(1000 / this.config.tickRate));
+    this.tickInterval = setInterval(() => {
+      this.runTick();
+    }, intervalMs);
+
+    this.logger.info('room.match_started', {
+      roomId: this.roomId,
+      courseSeed: this.courseSeed,
+      courseLengthM: this.config.courseLengthM,
+      racerCount: setups.length,
+    });
+  }
+
+  private runTick(): void {
+    const sim = this.simulation;
+    const bots = this.botController;
+    if (
+      this.destroyed ||
+      sim === undefined ||
+      bots === undefined ||
+      this.phase !== MatchPhase.RACING
+    ) {
+      return;
+    }
+
+    const inputs = new Map<number, RacerInput>();
+    for (const participant of this.participants.values()) {
+      if (participant.isBot) {
+        const racerState = sim.getRacer(participant.racerId);
+        const jetpackHeld =
+          racerState !== undefined ? bots.decideJetpack(racerState, sim.courseIndex) : false;
+        inputs.set(participant.racerId, { inputSeq: sim.tick + 1, jetpackHeld });
+      } else {
+        inputs.set(participant.racerId, participant.latestInput);
+      }
+    }
+
+    const events = sim.step(inputs);
+    for (const event of events) {
+      this.broadcast(simulationEventToMessage(event));
+    }
+
+    this.broadcast(sim.toSnapshot());
+
+    if (sim.allFinished || sim.elapsedMs >= this.config.matchMaxDurationMs) {
+      this.finishMatch(sim);
+    }
+  }
+
+  private finishMatch(sim: MatchSimulation): void {
+    this.clearTickLoop();
+    this.phase = MatchPhase.FINISHED;
+
+    const entries = sim.computeResults();
+    for (const entry of entries) {
+      if (!entry.isBot) {
+        this.leaderboard.record({
+          nickname: entry.nickname,
+          characterId: entry.characterId,
+          score: entry.score,
+          stars: entry.stars,
+          finishTimeMs: entry.finishTimeMs,
+          isBot: false,
+        });
+      }
+    }
+
+    this.broadcastRoomState();
+    this.broadcast({
+      kind: 'matchResult',
+      elapsedMs: sim.elapsedMs,
+      entries,
+    });
+
+    this.logger.info('room.match_finished', {
+      roomId: this.roomId,
+      elapsedMs: sim.elapsedMs,
+      winner: entries[0]?.nickname,
+    });
+  }
+
+  private backfillBots(): void {
+    const usedCharacters = new Set<number>();
+    for (const participant of this.participants.values()) {
+      usedCharacters.add(participant.characterId);
+    }
+
+    while (this.participants.size < this.config.maxRacers) {
+      let chosenChar: CharacterId = 0;
+      for (let c = 0; c < CHARACTER_COUNT; c += 1) {
+        if (!usedCharacters.has(c) && isCharacterId(c)) {
+          chosenChar = c;
+          break;
+        }
+      }
+      usedCharacters.add(chosenChar);
+
+      const racerId = this.nextRacerId;
+      this.nextRacerId += 1;
+      const botName = BOT_DISPLAY_NAMES[chosenChar];
+
+      this.participants.set(racerId, {
+        racerId,
+        characterId: chosenChar,
+        nickname: botName,
+        isBot: true,
+        reconnectToken: '',
+        sink: undefined,
+        connected: false,
+        latestInput: { inputSeq: 0, jetpackHeld: false },
+        disconnectTimer: undefined,
+      });
+    }
+  }
+
+  private sendWelcome(participant: Participant, reconnected: boolean): void {
+    participant.sink?.send({
+      kind: 'welcome',
+      roomId: this.roomId,
+      racerId: participant.racerId,
+      reconnectToken: participant.reconnectToken,
+      reconnected,
+      courseSeed: this.courseSeed,
+      courseLengthM: this.config.courseLengthM,
+      serverTimeMs: Date.now(),
+    });
+  }
+
+  private buildRoomStateMessage(): ProtocolMessage {
+    const racers: RacerProfile[] = [];
+    for (const p of this.participants.values()) {
+      racers.push({
+        racerId: p.racerId,
+        characterId: p.characterId,
+        isBot: p.isBot,
+        nickname: p.nickname,
+      });
+    }
+    const countdownMs =
+      this.phase === MatchPhase.COUNTDOWN ? Math.max(0, this.countdownEndsAtMs - Date.now()) : 0;
+
+    return {
+      kind: 'roomState',
+      phase: this.phase,
+      countdownMs,
+      courseSeed: this.courseSeed,
+      courseLengthM: this.config.courseLengthM,
+      racers,
+    };
+  }
+
+  private broadcastRoomState(): void {
+    this.broadcast(this.buildRoomStateMessage());
+  }
+
+  private broadcast(message: ProtocolMessage): void {
+    for (const participant of this.participants.values()) {
+      if (participant.connected && participant.sink !== undefined) {
+        participant.sink.send(message);
+      }
+    }
+  }
+
+  private clearCountdown(): void {
+    if (this.countdownTimer !== undefined) {
+      clearTimeout(this.countdownTimer);
+      this.countdownTimer = undefined;
+    }
+  }
+
+  private clearTickLoop(): void {
+    if (this.tickInterval !== undefined) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = undefined;
+    }
+  }
+}
+
+function sanitizeNickname(raw: string, racerId: number): string {
+  const trimmed = raw.trim().slice(0, 20);
+  return trimmed.length > 0 ? trimmed : `Racer #${String(racerId)}`;
+}

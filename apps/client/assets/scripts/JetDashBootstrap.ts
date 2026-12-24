@@ -1,0 +1,55 @@
+import { Component, Node, ResolutionPolicy, UITransform, _decorator, view } from 'cc';
+import { DESIGN_HEIGHT, DESIGN_WIDTH } from './config.js';
+import { JetDashGameController } from './JetDashGameController.js';
+
+const { ccclass } = _decorator;
+
+/**
+ * Single scene entry component attached to the Canvas node in Main.scene.
+ * Programmatically builds layered rendering/UI containers and drives JetDashGameController.
+ */
+@ccclass('JetDashBootstrap')
+export class JetDashBootstrap extends Component {
+  private controller: JetDashGameController | null = null;
+
+  protected override onLoad(): void {
+    view.setDesignResolutionSize(DESIGN_WIDTH, DESIGN_HEIGHT, ResolutionPolicy.FIXED_HEIGHT);
+
+    const background = this.createLayer('BackgroundLayer');
+    const course = this.createLayer('CourseLayer');
+    const racers = this.createLayer('RacerLayer');
+    const particles = this.createLayer('ParticleLayer');
+    const touchStage = this.createLayer('TouchStage');
+    touchStage.addComponent(UITransform).setContentSize(DESIGN_WIDTH * 2, DESIGN_HEIGHT * 2);
+
+    const hud = this.createLayer('HudLayer');
+    const lobby = this.createLayer('LobbyLayer');
+    const result = this.createLayer('ResultLayer');
+
+    this.controller = new JetDashGameController({
+      background,
+      course,
+      racers,
+      particles,
+      hud,
+      lobby,
+      result,
+      touchStage,
+    });
+  }
+
+  protected override update(dt: number): void {
+    this.controller?.tick(dt);
+  }
+
+  protected override onDestroy(): void {
+    this.controller?.dispose();
+    this.controller = null;
+  }
+
+  private createLayer(name: string): Node {
+    const node = new Node(name);
+    this.node.addChild(node);
+    return node;
+  }
+}

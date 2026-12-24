@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BASE_SPEED_X,
+  ClientPredictor,
+  FIXED_DT,
+  MatchSimulation,
+  RACER_HEIGHT,
+  RANK_BONUSES,
+  STAR_SCORE_VALUE,
+  SnapshotInterpolator,
+  stepRacerKinematics,
+  type RacerInput,
+  type RacerSetup,
+} from '../src/index.js';
+
+const twoRacers: readonly RacerSetup[] = [
+  { racerId: 1, characterId: 0, isBot: false, nickname: 'Bunny' },
+  { racerId: 2, characterId: 1, isBot: false, nickname: 'Bear' },
+];
+
+describe('MatchSimulation & networking helpers', () => {
+  it('produces bit-identical snapshots across two runs with the same seed and inputs', () => {
+    const simA = new MatchSimulation({ courseSeed: 555, courseLengthM: 600, racers: twoRacers });
+    const simB = new MatchSimulation({ courseSeed: 555, courseLengthM: 600, racers: twoRacers });
+
+    for (let tick = 1; tick <= 60; tick += 1) {
+      const inputs = new Map<number, RacerInput>([
+        [1, { inputSeq: tick, jetpackHeld: tick % 8 < 4 }],
+        [2, { inputSeq: tick, jetpackHeld: tick % 10 < 3 }],
+      ]);
+      const eventsA = simA.step(inputs);
+      const eventsB = simB.step(inputs);
+      expect(eventsA).toEqual(eventsB);
+      expect(simA.toSnapshot()).toEqual(simB.toSnapshot());
+    }
+  });
+
+  it('drains Jetpack Energy while thrusting and regenerates faster on ground than in air', () => {
+    const sim = new MatchSimulation({ courseSeed: 1, courseLengthM: 1000, racers: [twoRacers[0]] });
+    const racer = sim.racers[0];
+    expect(racer).toBeDefined();
+    if (racer === undefined) {
+      return;
+    }
+
+    for (let i = 0; i < 60; i += 1) {
+      stepRacerKinematics(racer, true, FIXED_DT);
+    }
+    expect(racer.energy).toBe(0);
+    expect(racer.jetting).toBe(false);
+
+    // Measure air regen while high in the air.
+    racer.y = 8;
+    racer.vy = 0;
+    const energyBeforeAir = racer.energy;
+    stepRacerKinematics(racer, false, FIXED_DT);
+    const airDelta = racer.energy - energyBeforeAir;
+
+    // Measure ground regen.
+    racer.y = 0;
+    racer.vy = 0;
+    const energyBeforeGround = racer.energy;
+    stepRacerKinematics(racer, false, FIXED_DT);
+    const groundDelta = racer.energy - energyBeforeGround;
+
+    expect(groundDelta).toBeGreaterThan(airDelta);
+  });
+
+  it('triggers hazard stun with invulnerability frames and boost pad acceleration', () => {
+    const sim = new MatchSimulation({
+      courseSeed: 42,
+      courseLengthM: 3000,
+      racers: [twoRacers[0]],
+    });
+    const racer = sim.racers[0];
+    const groundHazard = sim.course.hazards.find((h) => h.kind === 'groundBarrier');
+    const pad = sim.course.boostPads[0];
+    expect(racer).toBeDefined();
+    expect(groundHazard).toBeDefined();
+    expect(pad).toBeDefined();
+    if (racer === undefined || groundHazard === undefined || pad === undefined) {
+      return;
+    }
+
+    // Place right before a boost pad.
+    racer.x = pad.x - BASE_SPEED_X * FIXED_DT + 0.5;
+    racer.y = 0;
+    const boostEvents = sim.step(new Map([[1, { inputSeq: 1, jetpackHeld: false }]]));
+    expect(boostEvents.some((e) => e.kind === 'boostPad')).toBe(true);
+    expect(racer.vx).toBeGreaterThan(BASE_SPEED_X);
+
+    // Move right before a ground hazard with no invulnerability.
+    racer.invulnTimer = 0;
+    racer.boostTimer = 0;
+    racer.x = groundHazard.x - BASE_SPEED_X * FIXED_DT + 0.5;
+    racer.y = 0;
+    const hitEvents1 = sim.step(new Map([[1, { inputSeq: 2, jetpackHeld: false }]]));
+    expect(hitEvents1.some((e) => e.kind === 'hazardHit')).toBe(true);
+    expect(racer.stunTimer).toBeGreaterThan(0);
+    expect(racer.vx).toBeLessThan(BASE_SPEED_X);
+
+    // Overlapping again during invulnTimer must not emit a second hazardHit.
+    const hitEvents2 = sim.step(new Map([[1, { inputSeq: 3, jetpackHeld: false }]]));
+    expect(hitEvents2.some((e) => e.kind === 'hazardHit')).toBe(false);
+  });
+
+  it('collects each Star only once across competing Racers', () => {
+    const sim = new MatchSimulation({ courseSeed: 42, courseLengthM: 3000, racers: twoRacers });
+    const star = sim.course.stars[0];
+    const [r1, r2] = sim.racers;
+    expect(star).toBeDefined();
+    expect(r1).toBeDefined();
+    expect(r2).toBeDefined();
+    if (star === undefined || r1 === undefined || r2 === undefined) {
+      return;
+    }
+
+    r1.x = star.x - BASE_SPEED_X * FIXED_DT;
+    r1.y = Math.max(0, star.y - RACER_HEIGHT * 0.5);
+    r2.x = star.x - BASE_SPEED_X * FIXED_DT;
+    r2.y = r1.y;
+
+    const events = sim.step(new Map());
+    const starEvents = events.filter((e) => e.kind === 'starCollected');
+    expect(starEvents).toHaveLength(1);
+    expect(r1.stars + r2.stars).toBe(1);
+  });
+
+  it('triggers Stomp bounce on attacker and slows victim', () => {
+    const sim = new MatchSimulation({ courseSeed: 42, courseLengthM: 3000, racers: twoRacers });
+    const [attacker, victim] = sim.racers;
+    expect(attacker).toBeDefined();
+    expect(victim).toBeDefined();
+    if (attacker === undefined || victim === undefined) {
+      return;
+    }
+
+    victim.x = 20;
+    victim.y = 0;
+    victim.vy = 0;
+    attacker.x = 20;
+    attacker.y = RACER_HEIGHT * 0.9;
+    attacker.vy = -4;
+
+    const events = sim.step(new Map());
+    expect(events).toContainEqual({
+      kind: 'stomp',
+      attackerRacerId: 1,
+      victimRacerId: 2,
+    });
+    expect(attacker.vy).toBeGreaterThan(0);
+    expect(victim.stompSlowTimer).toBeGreaterThan(0);
+  });
+
+  it('assigns ranks and computes scores upon crossing the finish line', () => {
+    const sim = new MatchSimulation({ courseSeed: 1, courseLengthM: 100, racers: twoRacers });
+    const [r1, r2] = sim.racers;
+    expect(r1).toBeDefined();
+    expect(r2).toBeDefined();
+    if (r1 === undefined || r2 === undefined) {
+      return;
+    }
+
+    r1.x = 99;
+    r1.stars = 3;
+    r2.x = 80;
+
+    const step1 = sim.step(new Map());
+    expect(step1.some((e) => e.kind === 'racerFinished' && e.racerId === 1 && e.rank === 1)).toBe(
+      true,
+    );
+    expect(sim.allFinished).toBe(false);
+
+    while (!sim.allFinished) {
+      sim.step(new Map());
+    }
+    const results = sim.computeResults();
+    expect(results[0]?.racerId).toBe(1);
+    expect(results[0]?.rank).toBe(1);
+    expect(results[0]?.score).toBe(RANK_BONUSES[0] + 3 * STAR_SCORE_VALUE);
+    expect(results[1]?.racerId).toBe(2);
+    expect(results[1]?.rank).toBe(2);
+  });
+
+  it('reconciles predicted inputs and interpolates remote snapshots', () => {
+    const sim = new MatchSimulation({ courseSeed: 1, courseLengthM: 1000, racers: [twoRacers[0]] });
+    const baseState = sim.racers[0];
+    expect(baseState).toBeDefined();
+    if (baseState === undefined) {
+      return;
+    }
+
+    const predictor = new ClientPredictor(baseState);
+    predictor.applyInput({ inputSeq: 1, jetpackHeld: true });
+    predictor.applyInput({ inputSeq: 2, jetpackHeld: true });
+    expect(predictor.pendingInputCount).toBe(2);
+
+    // Server acknowledges input 1 with matching state.
+    sim.step(new Map([[1, { inputSeq: 1, jetpackHeld: true }]]));
+    const snap1 = sim.toSnapshot().racers[0];
+    expect(snap1).toBeDefined();
+    if (snap1 === undefined) {
+      return;
+    }
+
+    const reconciled = predictor.reconcile(snap1);
+    expect(predictor.pendingInputCount).toBe(1);
+    expect(reconciled.x).toBeGreaterThan(snap1.x);
+
+    const interpolator = new SnapshotInterpolator(100);
+    interpolator.push(
+      {
+        kind: 'matchSnapshot',
+        serverTick: 1,
+        elapsedMs: 50,
+        racers: [
+          {
+            racerId: 1,
+            lastProcessedInputSeq: 1,
+            x: 10,
+            y: 2,
+            vx: 60,
+            vy: 0,
+            energy: 1,
+            stars: 0,
+            flags: 0,
+          },
+        ],
+      },
+      1000,
+    );
+    interpolator.push(
+      {
+        kind: 'matchSnapshot',
+        serverTick: 2,
+        elapsedMs: 100,
+        racers: [
+          {
+            racerId: 1,
+            lastProcessedInputSeq: 2,
+            x: 20,
+            y: 4,
+            vx: 60,
+            vy: 0,
+            energy: 0.8,
+            stars: 1,
+            flags: 0,
+          },
+        ],
+      },
+      1100,
+    );
+
+    const sampled = interpolator.sample(1150);
+    const mid = sampled.get(1);
+    expect(mid?.x).toBeCloseTo(15, 5);
+    expect(mid?.y).toBeCloseTo(3, 5);
+  });
+});

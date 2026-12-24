@@ -1,0 +1,15 @@
+dist
+coverage
+node_modules
+pnpm-lock.yaml
+apps/client/assets/scripts/vendor
+apps/client/assets/scenes
+apps/client/library
+apps/client/local
+apps/client/temp
+apps/client/build
+apps/client/profiles
+apps/client/types
+*.pac
+
+
