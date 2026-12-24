@@ -1,6 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "",
+  "framework": null,
+  "installCommand": "echo 'Skipping install for pre-built Cocos web-mobile static output'",
+  "buildCommand": "echo 'Skipping build for pre-built Cocos web-mobile static output'",
   "outputDirectory": "apps/client/build/web-mobile",
   "cleanUrls": true,
   "headers": [
