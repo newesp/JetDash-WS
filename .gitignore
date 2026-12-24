@@ -9,7 +9,8 @@ coverage/
 apps/client/library/
 apps/client/local/
 apps/client/temp/
-apps/client/build/
+apps/client/build/*
+!apps/client/build/web-mobile/
 apps/client/profiles/
 apps/client/assets/scripts/vendor/
 apps/client/assets/scripts/vendor.meta
