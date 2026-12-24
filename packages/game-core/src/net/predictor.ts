@@ -1,5 +1,5 @@
 import { RacerFlag, type RacerSnapshot } from '@jetdash/protocol';
-import { FIXED_DT } from '../constants.js';
+import { BOOST_DURATION_SEC, FIXED_DT, STUN_DURATION_SEC } from '../constants.js';
 import { stepRacerKinematics } from '../simulation/match-simulation.js';
 import type { RacerInput, RacerState } from '../simulation/types.js';
 
@@ -12,17 +12,24 @@ export interface PredictedRacerPose {
   readonly jetting: boolean;
 }
 
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 /**
- * Client-side prediction and server reconciliation buffer for the local Racer.
- * Applies player input immediately, then replays unacknowledged inputs after each
- * authoritative MatchSnapshot arrives.
+ * Client-side prediction, server reconciliation, fixed-timestep render interpolation,
+ * and exponential visual error smoothing (eliminates 20 Hz stair-stepping and snap jitter).
  */
 export class ClientPredictor {
   private readonly pendingInputs: RacerInput[] = [];
+  private prevState: RacerState;
   private state: RacerState;
+  private visualOffsetX = 0;
+  private visualOffsetY = 0;
 
   public constructor(initialState: RacerState) {
     this.state = { ...initialState };
+    this.prevState = { ...initialState };
   }
 
   public get pendingInputCount(): number {
@@ -41,6 +48,7 @@ export class ClientPredictor {
   }
 
   public applyInput(input: RacerInput, dt = FIXED_DT): PredictedRacerPose {
+    this.prevState = { ...this.state };
     this.pendingInputs.push(input);
     this.state.lastProcessedInputSeq = input.inputSeq;
     stepRacerKinematics(this.state, input.jetpackHeld, dt);
@@ -48,6 +56,9 @@ export class ClientPredictor {
   }
 
   public reconcile(authoritative: RacerSnapshot, dt = FIXED_DT): PredictedRacerPose {
+    const oldX = this.state.x;
+    const oldY = this.state.y;
+
     // Discard inputs already processed by the server.
     while (this.pendingInputs.length > 0) {
       const head = this.pendingInputs[0];
@@ -67,11 +78,57 @@ export class ClientPredictor {
     this.state.jetting = (authoritative.flags & RacerFlag.JETTING) !== 0;
     this.state.finished = (authoritative.flags & RacerFlag.FINISHED) !== 0;
 
+    // Mirror active speed modifiers so replayed inputs match server speed.
+    const isBoosted = (authoritative.flags & RacerFlag.BOOSTED) !== 0;
+    const isStunned = (authoritative.flags & RacerFlag.STUNNED) !== 0;
+    this.state.boostTimer = isBoosted
+      ? Math.max(this.state.boostTimer, BOOST_DURATION_SEC * 0.5)
+      : 0;
+    this.state.stunTimer = isStunned ? Math.max(this.state.stunTimer, STUN_DURATION_SEC * 0.5) : 0;
+
     // Replay remaining unacknowledged inputs deterministically.
     for (const input of this.pendingInputs) {
+      this.prevState = { ...this.state };
       stepRacerKinematics(this.state, input.jetpackHeld, dt);
     }
 
+    // Absorb minor reconciliation drift smoothly into visual offset rather than snapping.
+    const dx = oldX - this.state.x;
+    const dy = oldY - this.state.y;
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 6) {
+      this.visualOffsetX += dx;
+      this.visualOffsetY += dy;
+    } else {
+      this.visualOffsetX = 0;
+      this.visualOffsetY = 0;
+    }
+
     return this.pose;
+  }
+
+  /**
+   * Produces a butter-smooth 60/120 fps render pose interpolated between the previous
+   * and current fixed-timestep ticks, with exponential reconciliation error decay.
+   */
+  public sampleRenderPose(alpha: number, dt: number): PredictedRacerPose {
+    const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+    const decay = Math.exp(-12 * Math.max(0, dt));
+    this.visualOffsetX *= decay;
+    this.visualOffsetY *= decay;
+    if (Math.abs(this.visualOffsetX) < 0.002) {
+      this.visualOffsetX = 0;
+    }
+    if (Math.abs(this.visualOffsetY) < 0.002) {
+      this.visualOffsetY = 0;
+    }
+
+    return {
+      x: lerp(this.prevState.x, this.state.x, t) + this.visualOffsetX,
+      y: Math.max(0, lerp(this.prevState.y, this.state.y, t) + this.visualOffsetY),
+      vx: this.state.vx,
+      vy: lerp(this.prevState.vy, this.state.vy, t),
+      energy: lerp(this.prevState.energy, this.state.energy, t),
+      jetting: this.state.jetting,
+    };
   }
 }

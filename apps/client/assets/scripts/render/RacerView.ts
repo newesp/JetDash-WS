@@ -1,6 +1,7 @@
-import { Graphics, Label, Node, Sprite, SpriteFrame, UIOpacity, UITransform } from 'cc';
+import { Graphics, Label, Node, Sprite, UIOpacity, UITransform } from 'cc';
 import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config';
 import { NodePoolManager } from '../core/NodePoolManager';
+import type { RacerSpriteSet } from '../core/ResourceLoader';
 import { CHARACTER_ROSTER, RacerFlag, type CharacterId } from '../vendor/protocol/index';
 
 export interface RacerRenderState {
@@ -10,9 +11,12 @@ export interface RacerRenderState {
   readonly isLocal: boolean;
   readonly x: number;
   readonly y: number;
+  readonly vx: number;
   readonly vy: number;
   readonly flags: number;
 }
+
+type PoseKey = 'run1' | 'run2' | 'fly';
 
 interface RacerVisualSlot {
   readonly root: Node;
@@ -25,6 +29,13 @@ interface RacerVisualSlot {
   squash: number;
   wasAirborne: boolean;
   characterId: CharacterId;
+  pose: PoseKey;
+  stridePhase: number;
+  lastStepHalf: number;
+  displayX: number;
+  displayY: number;
+  initializedPos: boolean;
+  smoothTilt: number;
 }
 
 interface ParticleState {
@@ -36,14 +47,19 @@ interface ParticleState {
   maxLife: number;
 }
 
+function clamp(val: number, min: number, max: number): number {
+  return val < min ? min : val > max ? max : val;
+}
+
 /**
- * Manages all 6 animal Racer sprites with dynamic altitude shadows, procedural
- * squash-and-stretch animations, stun blink feedback, and a 64-node pooled particle system.
+ * Renders all 6 animated animal Racers with 3-frame stride/flight animation,
+ * smooth remote damping (zero jitter), dynamic altitude shadows, footstep dust,
+ * squash-and-stretch springs, and a 72-node pooled jetpack particle system.
  */
 export class RacerView {
   private readonly racerLayer: Node;
   private readonly particleLayer: Node;
-  private readonly sprites = new Map<CharacterId, SpriteFrame>();
+  private readonly spriteSets = new Map<CharacterId, RacerSpriteSet>();
   private readonly slots = new Map<number, RacerVisualSlot>();
   private readonly particlePool: NodePoolManager;
   private readonly activeParticles: ParticleState[] = [];
@@ -63,18 +79,18 @@ export class RacerView {
         g.fill();
         return node;
       },
-      initialSize: 32,
-      maxSize: 64,
+      initialSize: 36,
+      maxSize: 72,
     });
   }
 
-  public setSpriteFrames(frames: Map<CharacterId, SpriteFrame>): void {
-    this.sprites.clear();
-    for (const [id, frame] of frames) {
-      this.sprites.set(id, frame);
+  public setSpriteSets(sets: Map<CharacterId, RacerSpriteSet>): void {
+    this.spriteSets.clear();
+    for (const [id, set] of sets) {
+      this.spriteSets.set(id, set);
     }
     for (const slot of this.slots.values()) {
-      this.applySprite(slot, slot.characterId);
+      this.applyPoseFrame(slot, slot.pose, true);
     }
   }
 
@@ -93,20 +109,21 @@ export class RacerView {
     count = 8,
   ): void {
     const originX = (worldX - cameraX) * WORLD_PX_PER_METER;
-    const originY = TRACK_GROUND_OFFSET_Y + worldY * WORLD_PX_PER_METER + 26;
+    const originY = TRACK_GROUND_OFFSET_Y + worldY * WORLD_PX_PER_METER + 34;
     for (let i = 0; i < count; i += 1) {
-      if (this.activeParticles.length >= 64) {
+      if (this.activeParticles.length >= 72) {
         break;
       }
       const angle = (i / count) * Math.PI * 2;
-      const speed = 110 + (i % 3) * 45;
+      const speed = 120 + (i % 3) * 45;
       this.spawnParticle(
         originX,
         originY,
         Math.cos(angle) * speed,
         Math.sin(angle) * speed,
-        0.35,
+        0.34,
         colorHex,
+        7,
       );
     }
   }
@@ -125,68 +142,126 @@ export class RacerView {
 
       if (slot.characterId !== r.characterId) {
         slot.characterId = r.characterId;
-        this.applySprite(slot, r.characterId);
+        this.applyPoseFrame(slot, slot.pose, true);
       }
 
-      const screenX = (r.x - cameraX) * WORLD_PX_PER_METER;
-      const screenY = TRACK_GROUND_OFFSET_Y + r.y * WORLD_PX_PER_METER;
+      // Smooth visual coordinates: local player is already fixed-timestep interpolated;
+      // remote racers get gentle exponential damping to eliminate residual network jitter.
+      if (!slot.initializedPos || Math.abs(r.x - slot.displayX) > 10) {
+        slot.displayX = r.x;
+        slot.displayY = r.y;
+        slot.initializedPos = true;
+      } else if (r.isLocal) {
+        slot.displayX = r.x;
+        slot.displayY = r.y;
+      } else {
+        const smooth = 1 - Math.exp(-16 * dt);
+        slot.displayX += (r.x - slot.displayX) * smooth;
+        slot.displayY += (r.y - slot.displayY) * smooth;
+      }
+
+      const screenX = (slot.displayX - cameraX) * WORLD_PX_PER_METER;
+      const screenY = TRACK_GROUND_OFFSET_Y + slot.displayY * WORLD_PX_PER_METER;
       const jetting = (r.flags & RacerFlag.JETTING) !== 0;
       const stunned = (r.flags & RacerFlag.STUNNED) !== 0;
       const boosted = (r.flags & RacerFlag.BOOSTED) !== 0;
-      const airborne = r.y > 0.12;
+      const airborne = slot.displayY > 0.18;
 
-      if (slot.wasAirborne && !airborne && r.vy <= 0.1) {
-        slot.squash = 0.78;
+      if (slot.wasAirborne && !airborne) {
+        slot.squash = 0.76;
+        // Little landing dust puff
+        this.spawnParticle(screenX - 10, TRACK_GROUND_OFFSET_Y + 4, -75, 25, 0.24, '#FFFFFF', 7);
+        this.spawnParticle(screenX + 10, TRACK_GROUND_OFFSET_Y + 4, 40, 22, 0.24, '#FFFFFF', 6);
+      } else if (!slot.wasAirborne && airborne && jetting) {
+        slot.squash = 1.22;
       }
       slot.wasAirborne = airborne;
       slot.squash += (1 - slot.squash) * Math.min(1, dt * 12);
 
-      // Root holds horizontal position; shadow stays pinned to ground.
-      slot.root.setPosition(screenX, TRACK_GROUND_OFFSET_Y, 0);
-      const shadowScale = Math.max(0.32, 1 - r.y / 14);
-      slot.shadow.setScale(shadowScale, shadowScale * 0.45, 1);
+      // Advance running stride phase proportional to horizontal speed.
+      const isMoving = r.vx > 1;
+      const strideSpeed = isMoving ? Math.max(8, r.vx * 0.42) : 4.5;
+      slot.stridePhase += dt * strideSpeed;
 
-      // Character bounce, tilt, and squash-and-stretch.
-      const runBob = airborne ? 0 : Math.abs(Math.sin(this.timeSec * 16 + r.racerId)) * 8;
+      // Choose animation pose: superhero fly when airborne/jetting, alternating stride on ground.
+      let targetPose: PoseKey;
+      if (airborne || jetting) {
+        targetPose = 'fly';
+      } else if (isMoving) {
+        targetPose = Math.floor(slot.stridePhase / Math.PI) % 2 === 0 ? 'run1' : 'run2';
+        const stepHalf = Math.floor(slot.stridePhase / Math.PI);
+        if (stepHalf !== slot.lastStepHalf) {
+          slot.lastStepHalf = stepHalf;
+          if (this.activeParticles.length < 64) {
+            this.spawnParticle(
+              screenX - 18,
+              TRACK_GROUND_OFFSET_Y + 4,
+              -85 - Math.random() * 40,
+              18 + Math.random() * 20,
+              0.22,
+              '#FEF3C7',
+              5,
+            );
+          }
+        }
+      } else {
+        targetPose = 'run1';
+      }
+      this.applyPoseFrame(slot, targetPose, false);
+
+      // Pin shadow to ground & scale smoothly with altitude.
+      slot.root.setPosition(screenX, TRACK_GROUND_OFFSET_Y, 0);
+      const shadowScale = Math.max(0.3, 1 - slot.displayY / 13);
+      slot.shadow.setScale(shadowScale, shadowScale * 0.44, 1);
+
+      // Expressive stride bounce + rhythmic squash + velocity-driven flight pitch.
+      const runBob = airborne
+        ? Math.sin(this.timeSec * 8 + r.racerId) * 2.5
+        : isMoving
+          ? Math.abs(Math.sin(slot.stridePhase)) * 12
+          : Math.abs(Math.sin(slot.stridePhase * 0.7)) * 4;
       const localY = screenY - TRACK_GROUND_OFFSET_Y + runBob;
       slot.spriteHolder.setPosition(0, localY, 0);
 
-      const scaleY = slot.squash;
-      const scaleX = 1 / slot.squash;
+      const strideStretch = !airborne && isMoving ? 1 + Math.sin(slot.stridePhase * 2) * 0.055 : 1;
+      const scaleY = slot.squash * strideStretch;
+      const scaleX = 1 / scaleY;
       slot.spriteHolder.setScale(scaleX, scaleY, 1);
 
-      const tiltDeg = jetting
-        ? -10
-        : boosted
-          ? -14
-          : airborne
-            ? -4
-            : Math.sin(this.timeSec * 16 + r.racerId) * 3;
-      slot.spriteHolder.setRotationFromEuler(0, 0, tiltDeg);
+      // Positive Z rotation in Cocos tilts CCW (nose UP when facing RIGHT).
+      const targetTilt =
+        airborne || jetting
+          ? clamp(r.vy * 1.1, -12, 16)
+          : isMoving
+            ? (boosted ? -6 : 0) + Math.sin(slot.stridePhase) * 6.5
+            : 0;
+      slot.smoothTilt += (targetTilt - slot.smoothTilt) * Math.min(1, dt * 14);
+      slot.spriteHolder.setRotationFromEuler(0, 0, slot.smoothTilt);
 
-      // Stun blink feedback.
-      slot.opacity.opacity = stunned && Math.floor(this.timeSec * 18) % 2 === 0 ? 140 : 255;
+      // Stun invulnerability flash.
+      slot.opacity.opacity = stunned && Math.floor(this.timeSec * 18) % 2 === 0 ? 135 : 255;
 
       // Floating "YOU" marker above local racer.
       slot.tagBg.active = r.isLocal;
       if (r.isLocal) {
-        slot.tagBg.setPosition(0, localY + 102, 0);
+        slot.tagBg.setPosition(0, localY + 104, 0);
       }
 
-      // Emit pooled jetpack flame trail while thrusting.
-      if (jetting && this.activeParticles.length < 60 && Math.random() < 0.85) {
+      // Jetpack flame trail when thrusting or boosted.
+      if ((jetting || boosted) && this.activeParticles.length < 68 && Math.random() < 0.9) {
         const flameColor = boosted
           ? PALETTE.boostPad
-          : Math.random() > 0.45
+          : Math.random() > 0.42
             ? PALETTE.starGold
             : PALETTE.accentPink;
         this.spawnParticle(
-          screenX - 24,
-          screenY + 24,
-          -140 - Math.random() * 60,
-          -110 - Math.random() * 60,
-          0.26 + Math.random() * 0.14,
+          screenX - 28,
+          screenY + 26,
+          -150 - Math.random() * 70,
+          (jetting ? -120 : -20) - Math.random() * 55,
+          0.24 + Math.random() * 0.14,
           flameColor,
+          7 + Math.random() * 4,
         );
       }
     }
@@ -217,14 +292,16 @@ export class RacerView {
     vy: number,
     life: number,
     colorHex: string,
+    radius: number,
   ): void {
     const node = this.particlePool.acquire(this.particleLayer);
+    node.layer = this.particleLayer.layer;
     node.setPosition(x, y, 0);
     const g = node.getComponent(Graphics);
     if (g !== null) {
       g.clear();
       g.fillColor = hexColor(colorHex);
-      g.circle(0, 0, 7 + Math.random() * 4);
+      g.circle(0, 0, radius);
       g.fill();
     }
     const opacity = node.getComponent(UIOpacity) ?? node.addComponent(UIOpacity);
@@ -254,44 +331,51 @@ export class RacerView {
 
   private createSlot(r: RacerRenderState): RacerVisualSlot {
     const root = new Node(`Racer_${String(r.racerId)}`);
+    root.layer = this.racerLayer.layer;
     this.racerLayer.addChild(root);
 
     const shadow = new Node('Shadow');
+    shadow.layer = this.racerLayer.layer;
     const sg = shadow.addComponent(Graphics);
-    sg.fillColor = hexColor(PALETTE.inkDark, 50);
-    sg.ellipse(0, 0, 32, 16);
+    sg.fillColor = hexColor(PALETTE.inkDark, 52);
+    sg.ellipse(0, 0, 32, 15);
     sg.fill();
     root.addChild(shadow);
 
     const spriteHolder = new Node('SpriteHolder');
+    spriteHolder.layer = this.racerLayer.layer;
     const opacity = spriteHolder.addComponent(UIOpacity);
     root.addChild(spriteHolder);
 
     const spriteNode = new Node('CharacterSprite');
+    spriteNode.layer = this.racerLayer.layer;
     const ui = spriteNode.addComponent(UITransform);
-    ui.setContentSize(88, 88);
-    ui.setAnchorPoint(0.5, 0.05);
+    ui.setContentSize(92, 92);
+    ui.setAnchorPoint(0.5, 0.04);
     const sprite = spriteNode.addComponent(Sprite);
     sprite.sizeMode = Sprite.SizeMode.CUSTOM;
     spriteHolder.addChild(spriteNode);
 
     const fallback = new Node('FallbackBadge');
+    fallback.layer = this.racerLayer.layer;
     const fg = fallback.addComponent(Graphics);
     const meta = CHARACTER_ROSTER[r.characterId] ?? CHARACTER_ROSTER[0];
     fg.fillColor = hexColor(meta !== undefined ? meta.primaryHex : PALETTE.accentPink);
     fg.strokeColor = hexColor('#FFFFFF');
     fg.lineWidth = 4;
-    fg.circle(0, 38, 28);
+    fg.circle(0, 40, 28);
     fg.fill();
     fg.stroke();
     spriteHolder.addChild(fallback);
 
     const tagBg = new Node('YouTag');
+    tagBg.layer = this.racerLayer.layer;
     const tg = tagBg.addComponent(Graphics);
     tg.fillColor = hexColor(PALETTE.accentPink);
     tg.roundRect(-24, -10, 48, 22, 11);
     tg.fill();
     const tagLabelNode = new Node('YouLabel');
+    tagLabelNode.layer = this.racerLayer.layer;
     tagLabelNode.addComponent(UITransform).setContentSize(48, 22);
     const tagLabel = tagLabelNode.addComponent(Label);
     tagLabel.string = 'YOU';
@@ -314,20 +398,32 @@ export class RacerView {
       squash: 1,
       wasAirborne: false,
       characterId: r.characterId,
+      pose: 'run1',
+      stridePhase: r.racerId * 1.1,
+      lastStepHalf: -1,
+      displayX: r.x,
+      displayY: r.y,
+      initializedPos: false,
+      smoothTilt: 0,
     };
 
-    this.applySprite(slot, r.characterId);
+    this.applyPoseFrame(slot, 'run1', true);
     return slot;
   }
 
-  private applySprite(slot: RacerVisualSlot, characterId: CharacterId): void {
-    const frame = this.sprites.get(characterId);
-    if (frame !== undefined) {
+  private applyPoseFrame(slot: RacerVisualSlot, pose: PoseKey, force: boolean): void {
+    if (!force && slot.pose === pose) {
+      return;
+    }
+    slot.pose = pose;
+    const set = this.spriteSets.get(slot.characterId);
+    if (set !== undefined) {
+      const frame = set[pose];
       slot.sprite.node.layer = this.racerLayer.layer;
       slot.sprite.node.active = true;
       slot.sprite.sizeMode = Sprite.SizeMode.CUSTOM;
       slot.sprite.spriteFrame = frame;
-      slot.sprite.node.getComponent(UITransform)?.setContentSize(88, 88);
+      slot.sprite.node.getComponent(UITransform)?.setContentSize(92, 92);
       slot.fallback.active = false;
     } else {
       slot.sprite.node.active = false;

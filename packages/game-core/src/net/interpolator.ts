@@ -1,6 +1,7 @@
 import type { MatchSnapshotMessage, RacerSnapshot } from '@jetdash/protocol';
 
 interface TimedSnapshot {
+  readonly serverTimeMs: number;
   readonly receivedAtMs: number;
   readonly snapshot: MatchSnapshotMessage;
 }
@@ -10,15 +11,16 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Buffers authoritative snapshots and produces smooth interpolated poses
- * for remote Racers slightly behind real time.
+ * Buffers authoritative snapshots and interpolates along the server's elapsedMs
+ * timeline (filtering out network arrival jitter) for silky-smooth remote Racers.
  */
 export class SnapshotInterpolator {
   private readonly buffer: TimedSnapshot[] = [];
   private readonly maxBufferSize: number;
   private readonly interpolationDelayMs: number;
+  private estimatedOffsetMs: number | null = null;
 
-  public constructor(interpolationDelayMs = 100, maxBufferSize = 16) {
+  public constructor(interpolationDelayMs = 140, maxBufferSize = 20) {
     this.interpolationDelayMs = interpolationDelayMs;
     this.maxBufferSize = maxBufferSize;
   }
@@ -28,7 +30,21 @@ export class SnapshotInterpolator {
   }
 
   public push(snapshot: MatchSnapshotMessage, receivedAtMs: number): void {
-    this.buffer.push({ receivedAtMs, snapshot });
+    const serverTimeMs = snapshot.elapsedMs;
+    const measuredOffset = receivedAtMs - serverTimeMs;
+    if (this.estimatedOffsetMs === null) {
+      this.estimatedOffsetMs = measuredOffset;
+    } else {
+      // Gently track clock drift while filtering out TCP/WS packet arrival jitter.
+      this.estimatedOffsetMs += (measuredOffset - this.estimatedOffsetMs) * 0.1;
+    }
+
+    const last = this.buffer[this.buffer.length - 1];
+    if (last !== undefined && serverTimeMs <= last.serverTimeMs) {
+      return;
+    }
+
+    this.buffer.push({ serverTimeMs, receivedAtMs, snapshot });
     if (this.buffer.length > this.maxBufferSize) {
       this.buffer.shift();
     }
@@ -36,17 +52,18 @@ export class SnapshotInterpolator {
 
   public clear(): void {
     this.buffer.length = 0;
+    this.estimatedOffsetMs = null;
   }
 
   public sample(nowMs: number): Map<number, RacerSnapshot> {
     const out = new Map<number, RacerSnapshot>();
     const first = this.buffer[0];
-    if (first === undefined) {
+    if (first === undefined || this.estimatedOffsetMs === null) {
       return out;
     }
 
-    const renderTimeMs = nowMs - this.interpolationDelayMs;
-    if (this.buffer.length === 1 || renderTimeMs <= first.receivedAtMs) {
+    const renderServerMs = nowMs - this.estimatedOffsetMs - this.interpolationDelayMs;
+    if (this.buffer.length === 1 || renderServerMs <= first.serverTimeMs) {
       for (const racer of first.snapshot.racers) {
         out.set(racer.racerId, racer);
       }
@@ -54,10 +71,16 @@ export class SnapshotInterpolator {
     }
 
     const last = this.buffer[this.buffer.length - 1];
-    if (last === undefined || renderTimeMs >= last.receivedAtMs) {
+    if (last === undefined || renderServerMs >= last.serverTimeMs) {
       const target = last ?? first;
+      // Gently extrapolate up to 80 ms if a packet is slightly late so motion never freezes.
+      const extraSec = Math.min(0.08, Math.max(0, (renderServerMs - target.serverTimeMs) / 1000));
       for (const racer of target.snapshot.racers) {
-        out.set(racer.racerId, racer);
+        out.set(racer.racerId, {
+          ...racer,
+          x: racer.x + racer.vx * extraSec,
+          y: Math.max(0, racer.y + racer.vy * extraSec),
+        });
       }
       return out;
     }
@@ -70,8 +93,8 @@ export class SnapshotInterpolator {
       if (
         a !== undefined &&
         b !== undefined &&
-        a.receivedAtMs <= renderTimeMs &&
-        renderTimeMs <= b.receivedAtMs
+        a.serverTimeMs <= renderServerMs &&
+        renderServerMs <= b.serverTimeMs
       ) {
         before = a;
         after = b;
@@ -79,8 +102,8 @@ export class SnapshotInterpolator {
       }
     }
 
-    const span = after.receivedAtMs - before.receivedAtMs;
-    const t = span > 0 ? (renderTimeMs - before.receivedAtMs) / span : 1;
+    const span = after.serverTimeMs - before.serverTimeMs;
+    const t = span > 0 ? (renderServerMs - before.serverTimeMs) / span : 1;
 
     const beforeById = new Map<number, RacerSnapshot>();
     for (const r of before.snapshot.racers) {

@@ -3,9 +3,9 @@ import { Color } from 'cc';
 export const DESIGN_WIDTH = 1280;
 export const DESIGN_HEIGHT = 720;
 
-export const WORLD_PX_PER_METER = 24;
+export const WORLD_PX_PER_METER = 28;
 export const TRACK_GROUND_OFFSET_Y = -215;
-export const CAMERA_PLAYER_OFFSET_X = -320;
+export const CAMERA_PLAYER_OFFSET_X = -340;
 
 export interface ClientEndpoints {
   readonly wsUrl: string;

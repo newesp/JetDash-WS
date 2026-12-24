@@ -68,8 +68,11 @@ export class AudioSynth {
     osc.stop(now + durationSec);
   }
 
-  public playStar(): void {
-    this.playTone(760, 1280, 0.14, 0.08, 'triangle');
+  public playStar(combo = 1): void {
+    const semitoneSteps = [0, 2, 4, 7, 9, 12, 14, 16];
+    const step = semitoneSteps[Math.min(semitoneSteps.length - 1, Math.max(0, combo - 1))] ?? 0;
+    const pitchMul = Math.pow(2, step / 12);
+    this.playTone(660 * pitchMul, 990 * pitchMul, 0.13, 0.08, 'triangle');
   }
 
   public playBoost(): void {

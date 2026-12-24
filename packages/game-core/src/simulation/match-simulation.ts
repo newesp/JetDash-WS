@@ -19,6 +19,7 @@ import {
   FIXED_DT_MS,
   GRAVITY,
   GROUND_Y,
+  HAZARD_HITBOX_MARGIN,
   INVULNERABLE_DURATION_SEC,
   JETPACK_ACCEL,
   MAX_VY,
@@ -34,6 +35,7 @@ import {
   STOMP_VICTIM_SLOW_MULTIPLIER,
   STUN_DURATION_SEC,
   STUN_SPEED_MULTIPLIER,
+  TAKEOFF_IMPULSE_VY,
 } from '../constants.js';
 import { generateCourse } from '../course/course-generator.js';
 import { CourseIndex } from '../course/course-index.js';
@@ -100,7 +102,12 @@ export function stepRacerKinematics(racer: RacerState, jetpackHeld: boolean, dt:
   racer.jetting = canThrust;
 
   if (canThrust) {
-    racer.vy += (JETPACK_ACCEL - GRAVITY) * dt;
+    if (racer.y <= GROUND_Y + 0.08 && racer.vy < TAKEOFF_IMPULSE_VY) {
+      // Snappy arcade jump impulse on takeoff so players immediately clear oncoming hurdles.
+      racer.vy = TAKEOFF_IMPULSE_VY;
+    } else {
+      racer.vy += (JETPACK_ACCEL - GRAVITY) * dt;
+    }
     racer.energy = Math.max(0, racer.energy - ENERGY_DRAIN_PER_SEC * dt);
   } else {
     racer.vy -= GRAVITY * dt;
@@ -277,12 +284,19 @@ export class MatchSimulation {
         }
       }
 
-      // Hazards (respect invulnerability frames).
+      // Hazards (respect invulnerability frames + arcade-forgiving inset margin).
       if (racer.invulnTimer <= 0) {
-        const hazards = this.courseIndex.queryHazards(minX, maxX);
+        const hMinX = minX + HAZARD_HITBOX_MARGIN;
+        const hMaxX = maxX - HAZARD_HITBOX_MARGIN;
+        const hazards = this.courseIndex.queryHazards(hMinX, hMaxX);
         for (const hazard of hazards) {
-          const overlapsY = racer.y < hazard.y + hazard.height && racer.y + RACER_HEIGHT > hazard.y;
-          if (overlapsY) {
+          const overlapsX =
+            hMaxX > hazard.x + HAZARD_HITBOX_MARGIN &&
+            hMinX < hazard.x + hazard.width - HAZARD_HITBOX_MARGIN;
+          const overlapsY =
+            racer.y + HAZARD_HITBOX_MARGIN < hazard.y + hazard.height - HAZARD_HITBOX_MARGIN &&
+            racer.y + RACER_HEIGHT - HAZARD_HITBOX_MARGIN > hazard.y + HAZARD_HITBOX_MARGIN;
+          if (overlapsX && overlapsY) {
             racer.stunTimer = STUN_DURATION_SEC;
             racer.invulnTimer = INVULNERABLE_DURATION_SEC;
             racer.boostTimer = 0;

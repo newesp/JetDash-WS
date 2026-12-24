@@ -139,7 +139,7 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       silentLogs: true,
       roomConfig: {
         countdownMs: 120,
-        courseLengthM: 180,
+        courseLengthM: 90,
         reconnectGraceMs: 500,
         matchMaxDurationMs: 10_000,
       },

@@ -35,19 +35,24 @@ export class CourseRenderer {
         g.fillColor = hexColor(PALETTE.hazardGround);
         g.strokeColor = hexColor('#FFFFFF');
         g.lineWidth = 4;
-        g.roundRect(-26, 0, 52, 92, 14);
+        g.roundRect(-24, 0, 48, 92, 14);
         g.fill();
         g.stroke();
 
         g.fillColor = hexColor(PALETTE.hazardStripe);
-        g.roundRect(-18, 22, 36, 12, 4);
+        g.roundRect(-16, 18, 32, 12, 4);
         g.fill();
-        g.roundRect(-18, 52, 36, 12, 4);
+        g.roundRect(-16, 46, 32, 12, 4);
+        g.fill();
+
+        // Cute glowing beacon cap on top
+        g.fillColor = hexColor('#FEF08A');
+        g.circle(0, 82, 8);
         g.fill();
         return node;
       },
-      initialSize: 10,
-      maxSize: 24,
+      initialSize: 12,
+      maxSize: 28,
     });
 
     this.laserPool = new NodePoolManager({
@@ -123,8 +128,8 @@ export class CourseRenderer {
         g.stroke();
         return node;
       },
-      initialSize: 18,
-      maxSize: 40,
+      initialSize: 28,
+      maxSize: 64,
     });
 
     this.finishArch = this.buildFinishArch();
@@ -154,8 +159,8 @@ export class CourseRenderer {
     }
     this.elapsedSec += dt;
 
-    const minX = cameraX - 10;
-    const maxX = cameraX + 68;
+    const minX = cameraX - 8;
+    const maxX = cameraX + 48;
 
     // 1. Boost pads
     const visiblePads = this.courseIndex.queryBoostPads(minX, maxX);

@@ -75,6 +75,7 @@ export class GameRoom {
   private phase: MatchPhaseValue = MatchPhase.WAITING;
   private courseSeed = randomInt(1, 0x7fffffff);
   private countdownTimer: NodeJS.Timeout | undefined;
+  private countdownTickInterval: NodeJS.Timeout | undefined;
   private countdownEndsAtMs = 0;
   private tickInterval: NodeJS.Timeout | undefined;
   private simulation: MatchSimulation | undefined;
@@ -340,6 +341,14 @@ export class GameRoom {
     this.countdownEndsAtMs = Date.now() + this.config.countdownMs;
     this.broadcastRoomState();
 
+    if (this.config.countdownMs >= 1000) {
+      this.countdownTickInterval = setInterval(() => {
+        if (!this.destroyed && this.phase === MatchPhase.COUNTDOWN) {
+          this.broadcastRoomState();
+        }
+      }, 1000);
+    }
+
     this.countdownTimer = setTimeout(() => {
       this.countdownTimer = undefined;
       this.startMatch();
@@ -542,6 +551,10 @@ export class GameRoom {
     if (this.countdownTimer !== undefined) {
       clearTimeout(this.countdownTimer);
       this.countdownTimer = undefined;
+    }
+    if (this.countdownTickInterval !== undefined) {
+      clearInterval(this.countdownTickInterval);
+      this.countdownTickInterval = undefined;
     }
   }
 

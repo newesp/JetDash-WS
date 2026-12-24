@@ -6,11 +6,11 @@ interface BotProfile {
   readonly preferredLowAltitude: number;
   readonly lookaheadM: number;
   readonly hopThreshold: number;
+  readonly starGreed: number;
 }
 
 /**
- * Deterministic server-side AI controller that backfills empty Match slots and
- * gracefully takes over disconnected human Racers after the grace period.
+ * Deterministic server-side AI controller tuned for readable 28 m/s arcade physics.
  */
 export class BotController {
   private readonly rng: SeededRng;
@@ -26,9 +26,10 @@ export class BotController {
       return existing;
     }
     const profile: BotProfile = {
-      preferredLowAltitude: this.rng.nextRange(0.2, 1.4),
-      lookaheadM: this.rng.nextRange(55, 95),
-      hopThreshold: this.rng.nextRange(0.12, 0.25),
+      preferredLowAltitude: this.rng.nextRange(0.2, 1.2),
+      lookaheadM: this.rng.nextRange(22, 38),
+      hopThreshold: this.rng.nextRange(0.08, 0.2),
+      starGreed: this.rng.nextRange(0.45, 0.9),
     };
     this.profiles.set(racerId, profile);
     return profile;
@@ -40,25 +41,30 @@ export class BotController {
     }
 
     const profile = this.getProfile(racer.racerId);
-    const hazards = courseIndex.queryHazards(racer.x + 2, racer.x + profile.lookaheadM);
+    const hazards = courseIndex.queryHazards(racer.x + 1, racer.x + profile.lookaheadM);
     const upcomingHazard = hazards[0];
 
     if (upcomingHazard !== undefined) {
       if (upcomingHazard.kind === 'groundBarrier') {
-        const targetY = upcomingHazard.height + 1.6;
+        const targetY = upcomingHazard.height + 1.4;
         return racer.y < targetY;
       }
-      // Stay safely under aerial lasers.
-      return racer.y < 1.2 && racer.vy < -2 && racer.energy > 0.4;
+      // Stay comfortably beneath aerial lasers.
+      return racer.y < 1.0 && racer.vy < -3 && racer.energy > 0.45;
     }
 
-    const stars = courseIndex.queryStars(racer.x + 3, racer.x + 28);
+    const stars = courseIndex.queryStars(racer.x + 2, racer.x + 18);
     const targetStar = stars[0];
-    if (targetStar !== undefined && targetStar.y > racer.y + 1.4 && racer.energy > 0.25) {
+    if (
+      targetStar !== undefined &&
+      targetStar.y > racer.y + 1.2 &&
+      racer.energy > 0.25 &&
+      this.rng.nextFloat() < profile.starGreed
+    ) {
       return true;
     }
 
-    if (racer.y < profile.preferredLowAltitude && racer.energy > 0.65) {
+    if (racer.y < profile.preferredLowAltitude && racer.energy > 0.72) {
       return this.rng.nextFloat() < profile.hopThreshold;
     }
 

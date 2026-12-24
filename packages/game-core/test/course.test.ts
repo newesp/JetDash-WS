@@ -10,16 +10,17 @@ import {
 
 describe('SeededRng & Course generation', () => {
   it('generates identical Course layouts for the same seed and differs across seeds', () => {
-    const first = generateCourse(20261224, 3000);
-    const second = generateCourse(20261224, 3000);
-    const other = generateCourse(99999, 3000);
+    const first = generateCourse(20261224, 1400);
+    const second = generateCourse(20261224, 1400);
+    const other = generateCourse(99999, 1400);
 
     expect(first).toEqual(second);
     expect(first.hazards).not.toEqual(other.hazards);
+    expect(first.stars.length).toBeGreaterThanOrEqual(70);
   });
 
   it('keeps start/finish zones safe and leaves >= 4 m vertical clearance at every hazard', () => {
-    const course = generateCourse(42, 3000);
+    const course = generateCourse(42, 1400);
 
     for (const hazard of course.hazards) {
       expect(hazard.x).toBeGreaterThanOrEqual(SAFE_START_ZONE_M);
@@ -36,12 +37,12 @@ describe('SeededRng & Course generation', () => {
   });
 
   it('matches linear scan results in CourseIndex O(log N) range queries', () => {
-    const course = generateCourse(1337, 3000);
+    const course = generateCourse(1337, 1400);
     const index = new CourseIndex(course);
     const rng = new SeededRng(7);
 
     for (let i = 0; i < 40; i += 1) {
-      const minX = rng.nextRange(-50, 3050);
+      const minX = rng.nextRange(-50, 1450);
       const maxX = minX + rng.nextRange(5, 220);
 
       const expectedHazards = course.hazards.filter((h) => h.x + h.width >= minX && h.x <= maxX);

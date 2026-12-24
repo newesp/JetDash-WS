@@ -2,7 +2,7 @@ import { EventKeyboard, Input, KeyCode, Node, input } from 'cc';
 import { CAMERA_PLAYER_OFFSET_X, PALETTE, WORLD_PX_PER_METER, resolveClientConfig } from './config';
 import { AudioSynth } from './core/AudioSynth';
 import { NetworkClient } from './core/NetworkClient';
-import { loadRacerSprites } from './core/ResourceLoader';
+import { extractPortraitFrames, loadRacerSpriteSets } from './core/ResourceLoader';
 import { BackgroundRenderer } from './render/BackgroundRenderer';
 import { CourseRenderer } from './render/CourseRenderer';
 import { RacerView, type RacerRenderState } from './render/RacerView';
@@ -10,7 +10,9 @@ import { HudView, type HudRacerProgress } from './ui/HudView';
 import { LobbyView } from './ui/LobbyView';
 import { ResultView } from './ui/ResultView';
 import {
+  BASE_SPEED_X,
   ClientPredictor,
+  DEFAULT_COURSE_LENGTH_M,
   FIXED_DT,
   SnapshotInterpolator,
   generateCourse,
@@ -38,8 +40,8 @@ export interface SceneLayers {
 }
 
 /**
- * Coordinates WebSocket networking, unified PC/mobile input, local prediction,
- * remote snapshot interpolation, pooled rendering, SFX, and UI state transitions.
+ * Coordinates WebSocket networking, unified PC/mobile input, 60 fps interpolated local
+ * prediction, server-timeline remote interpolation, multi-frame animation, SFX, and UI.
  */
 export class JetDashGameController {
   private readonly audio = new AudioSynth();
@@ -50,12 +52,12 @@ export class JetDashGameController {
   private readonly lobbyView: LobbyView;
   private readonly hudView: HudView;
   private readonly resultView: ResultView;
-  private readonly interpolator = new SnapshotInterpolator(100);
+  private readonly interpolator = new SnapshotInterpolator(140);
   private readonly touchStage: Node;
 
   private phase: MatchPhaseValue = MatchPhase.WAITING;
   private localRacerId = 0;
-  private courseLengthM = 3000;
+  private courseLengthM = DEFAULT_COURSE_LENGTH_M;
   private racerProfiles = new Map<number, RacerProfile>();
   private predictor: ClientPredictor | null = null;
   private jetpackHeld = false;
@@ -63,9 +65,12 @@ export class JetDashGameController {
   private inputAccum = 0;
   private cameraX = 0;
   private ambientScrollX = 0;
+  private countdownRemainingMs = 0;
   private lastCountdownSec = -1;
   private localStars = 0;
   private localFlags = 0;
+  private starCombo = 0;
+  private starComboTimer = 0;
 
   public constructor(layers: SceneLayers) {
     this.touchStage = layers.touchStage;
@@ -119,13 +124,25 @@ export class JetDashGameController {
   public tick(dt: number): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
 
+    if (this.starComboTimer > 0) {
+      this.starComboTimer -= safeDt;
+      if (this.starComboTimer <= 0) {
+        this.starCombo = 0;
+      }
+    }
+
+    if (this.phase === MatchPhase.COUNTDOWN) {
+      this.updateCountdown(safeDt);
+      return;
+    }
+
     if (this.phase !== MatchPhase.RACING) {
-      this.ambientScrollX += safeDt * 10;
+      this.ambientScrollX += safeDt * 6;
       this.background.update(this.ambientScrollX);
       return;
     }
 
-    // Send input at fixed 20 Hz + apply immediate client-side prediction.
+    // Send input at fixed 20 Hz + advance local deterministic predictor.
     this.inputAccum += safeDt;
     while (this.inputAccum >= FIXED_DT) {
       this.inputAccum -= FIXED_DT;
@@ -140,15 +157,18 @@ export class JetDashGameController {
       }
     }
 
+    const renderAlpha = this.inputAccum / FIXED_DT;
     const sampled = this.interpolator.sample(Date.now());
     const renderStates: RacerRenderState[] = [];
     const progressList: HudRacerProgress[] = [];
+    let localRenderEnergy = 1;
 
     for (const [racerId, profile] of this.racerProfiles) {
       const isLocal = racerId === this.localRacerId;
       const remote = sampled.get(racerId);
       if (isLocal && this.predictor !== null) {
-        const pose = this.predictor.pose;
+        const pose = this.predictor.sampleRenderPose(renderAlpha, safeDt);
+        localRenderEnergy = pose.energy;
         this.cameraX = pose.x - CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
         renderStates.push({
           racerId,
@@ -157,6 +177,7 @@ export class JetDashGameController {
           isLocal: true,
           x: pose.x,
           y: pose.y,
+          vx: pose.vx,
           vy: pose.vy,
           flags: (pose.jetting ? RacerFlag.JETTING : 0) | this.localFlags,
         });
@@ -174,6 +195,7 @@ export class JetDashGameController {
           isLocal: false,
           x: remote.x,
           y: remote.y,
+          vx: remote.vx,
           vy: remote.vy,
           flags: remote.flags,
         });
@@ -195,12 +217,11 @@ export class JetDashGameController {
 
     const sortedByProgress = [...renderStates].sort((a, b) => b.x - a.x);
     const rank = Math.max(1, sortedByProgress.findIndex((r) => r.isLocal) + 1);
-    const localEnergy = this.predictor?.pose.energy ?? 1;
     this.hudView.update(
       safeDt,
       rank,
       this.localStars,
-      localEnergy,
+      localRenderEnergy,
       this.network.currentRttMs,
       progressList,
     );
@@ -213,11 +234,57 @@ export class JetDashGameController {
     this.racerView.clear();
   }
 
+  private updateCountdown(dt: number): void {
+    this.countdownRemainingMs = Math.max(0, this.countdownRemainingMs - dt * 1000);
+    const sec = Math.max(1, Math.ceil(this.countdownRemainingMs / 1000));
+    if (sec !== this.lastCountdownSec) {
+      this.lastCountdownSec = sec;
+      this.audio.playCountdown(false);
+      const color =
+        sec === 1 ? PALETTE.accentOrange : sec === 2 ? PALETTE.accentAmber : PALETTE.accentPink;
+      this.hudView.showBanner(`${String(sec)}`, color);
+    }
+
+    // Keep camera framed on the starting line with racers visibly lined up and waiting.
+    this.cameraX = -CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
+    this.background.update(this.cameraX);
+    this.course.update(this.cameraX, dt);
+
+    const stagingStates: RacerRenderState[] = [];
+    const progressList: HudRacerProgress[] = [];
+    let idx = 0;
+    for (const [racerId, profile] of this.racerProfiles) {
+      const isLocal = racerId === this.localRacerId;
+      stagingStates.push({
+        racerId,
+        characterId: profile.characterId,
+        nickname: profile.nickname,
+        isLocal,
+        x: isLocal ? 0 : -1.2 - idx * 0.45,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        flags: 0,
+      });
+      progressList.push({
+        racerId,
+        characterId: profile.characterId,
+        progress: 0,
+        isLocal,
+      });
+      idx += 1;
+    }
+    stagingStates.sort((a, b) => (a.isLocal ? 1 : b.isLocal ? -1 : 0));
+    this.racerView.updateRacers(stagingStates, this.cameraX, dt);
+    this.hudView.update(dt, 1, 0, 1, this.network.currentRttMs, progressList);
+  }
+
   private async bootstrapAsync(): Promise<void> {
-    const sprites = await loadRacerSprites();
-    this.racerView.setSpriteFrames(sprites);
-    this.lobbyView.setSpriteFrames(sprites);
-    this.resultView.setSpriteFrames(sprites);
+    const spriteSets = await loadRacerSpriteSets();
+    const portraits = extractPortraitFrames(spriteSets);
+    this.racerView.setSpriteSets(spriteSets);
+    this.lobbyView.setSpriteFrames(portraits);
+    this.resultView.setSpriteFrames(portraits);
     await this.network.connect();
     await this.refreshLeaderboard();
   }
@@ -247,22 +314,32 @@ export class JetDashGameController {
           this.course.setCourse(generateCourse(msg.courseSeed, msg.courseLengthM));
           this.resultView.hide();
           this.hudView.setVisible(true);
+          this.countdownRemainingMs = msg.countdownMs;
           const sec = Math.max(1, Math.ceil(msg.countdownMs / 1000));
           if (sec !== this.lastCountdownSec) {
             this.lastCountdownSec = sec;
             this.audio.playCountdown(false);
+            const color =
+              sec === 1
+                ? PALETTE.accentOrange
+                : sec === 2
+                  ? PALETTE.accentAmber
+                  : PALETTE.accentPink;
+            this.hudView.showBanner(`${String(sec)}`, color);
           }
-          this.hudView.showBanner(`${String(sec)}`, PALETTE.accentPink);
         } else if (msg.phase === MatchPhase.RACING) {
           this.lastCountdownSec = -1;
+          this.countdownRemainingMs = 0;
           this.localStars = 0;
           this.localFlags = 0;
+          this.starCombo = 0;
+          this.starComboTimer = 0;
           this.inputSeq = 0;
           this.inputAccum = 0;
           this.interpolator.clear();
           this.initPredictor();
           this.audio.playCountdown(true);
-          this.hudView.showBanner('GO!', PALETTE.accentMint, 0.9);
+          this.hudView.showBanner('GO!', PALETTE.accentMint, 0.85);
         }
         break;
 
@@ -305,7 +382,9 @@ export class JetDashGameController {
       case MatchEventType.STAR_COLLECTED:
         this.course.markStarCollected(targetId);
         if (actorId === this.localRacerId && pose !== undefined) {
-          this.audio.playStar();
+          this.starCombo = Math.min(8, this.starCombo + 1);
+          this.starComboTimer = 1.1;
+          this.audio.playStar(this.starCombo);
           this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.starGold, 6);
         }
         break;
@@ -347,7 +426,7 @@ export class JetDashGameController {
       nickname: profile?.nickname ?? 'YOU',
       x: 0,
       y: 0,
-      vx: 60,
+      vx: BASE_SPEED_X,
       vy: 0,
       energy: 1,
       stars: 0,

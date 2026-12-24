@@ -8,6 +8,7 @@ import {
   RANK_BONUSES,
   STAR_SCORE_VALUE,
   SnapshotInterpolator,
+  TAKEOFF_IMPULSE_VY,
   stepRacerKinematics,
   type RacerInput,
   type RacerSetup,
@@ -64,6 +65,13 @@ describe('MatchSimulation & networking helpers', () => {
     const groundDelta = racer.energy - energyBeforeGround;
 
     expect(groundDelta).toBeGreaterThan(airDelta);
+
+    // Snappy takeoff impulse on frame 1 from ground.
+    racer.energy = 1;
+    racer.y = 0;
+    racer.vy = 0;
+    stepRacerKinematics(racer, true, FIXED_DT);
+    expect(racer.vy).toBeGreaterThanOrEqual(TAKEOFF_IMPULSE_VY);
   });
 
   it('triggers hazard stun with invulnerability frames and boost pad acceleration', () => {
@@ -92,7 +100,7 @@ describe('MatchSimulation & networking helpers', () => {
     // Move right before a ground hazard with no invulnerability.
     racer.invulnTimer = 0;
     racer.boostTimer = 0;
-    racer.x = groundHazard.x - BASE_SPEED_X * FIXED_DT + 0.5;
+    racer.x = groundHazard.x + groundHazard.width * 0.5 - BASE_SPEED_X * FIXED_DT;
     racer.y = 0;
     const hitEvents1 = sim.step(new Map([[1, { inputSeq: 2, jetpackHeld: false }]]));
     expect(hitEvents1.some((e) => e.kind === 'hazardHit')).toBe(true);
@@ -207,19 +215,22 @@ describe('MatchSimulation & networking helpers', () => {
     expect(predictor.pendingInputCount).toBe(1);
     expect(reconciled.x).toBeGreaterThan(snap1.x);
 
+    const smoothPose = predictor.sampleRenderPose(0.5, 0.016);
+    expect(smoothPose.x).toBeGreaterThan(0);
+
     const interpolator = new SnapshotInterpolator(100);
     interpolator.push(
       {
         kind: 'matchSnapshot',
         serverTick: 1,
-        elapsedMs: 50,
+        elapsedMs: 100,
         racers: [
           {
             racerId: 1,
             lastProcessedInputSeq: 1,
             x: 10,
             y: 2,
-            vx: 60,
+            vx: 28,
             vy: 0,
             energy: 1,
             stars: 0,
@@ -227,20 +238,20 @@ describe('MatchSimulation & networking helpers', () => {
           },
         ],
       },
-      1000,
+      1100,
     );
     interpolator.push(
       {
         kind: 'matchSnapshot',
         serverTick: 2,
-        elapsedMs: 100,
+        elapsedMs: 200,
         racers: [
           {
             racerId: 1,
             lastProcessedInputSeq: 2,
             x: 20,
             y: 4,
-            vx: 60,
+            vx: 28,
             vy: 0,
             energy: 0.8,
             stars: 1,
@@ -248,10 +259,10 @@ describe('MatchSimulation & networking helpers', () => {
           },
         ],
       },
-      1100,
+      1200,
     );
 
-    const sampled = interpolator.sample(1150);
+    const sampled = interpolator.sample(1250);
     const mid = sampled.get(1);
     expect(mid?.x).toBeCloseTo(15, 5);
     expect(mid?.y).toBeCloseTo(3, 5);
