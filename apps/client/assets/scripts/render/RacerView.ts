@@ -1,8 +1,9 @@
-import { Graphics, Label, Node, Sprite, UIOpacity, UITransform } from 'cc';
+import { type Color, Label, Node, Sprite, UIOpacity, UITransform } from 'cc';
 import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config';
 import { NodePoolManager } from '../core/NodePoolManager';
 import type { RacerSpriteSet } from '../core/ResourceLoader';
 import { CHARACTER_ROSTER, RacerFlag, type CharacterId } from '../vendor/protocol/index';
+import { getProceduralAtlas } from './ProceduralAtlas';
 
 export interface RacerRenderState {
   readonly racerId: number;
@@ -19,12 +20,10 @@ export interface RacerRenderState {
 type PoseKey = 'run1' | 'run2' | 'fly';
 
 interface RacerVisualSlot {
-  readonly root: Node;
   readonly spriteHolder: Node;
   readonly sprite: Sprite;
   readonly fallback: Node;
   readonly shadow: Node;
-  readonly tagBg: Node;
   readonly opacity: UIOpacity;
   squash: number;
   wasAirborne: boolean;
@@ -40,9 +39,13 @@ interface RacerVisualSlot {
 
 interface ParticleState {
   readonly node: Node;
+  readonly sprite: Sprite;
   readonly opacity: UIOpacity;
+  x: number;
+  y: number;
   vx: number;
   vy: number;
+  baseScale: number;
   life: number;
   maxLife: number;
 }
@@ -53,30 +56,73 @@ function clamp(val: number, min: number, max: number): number {
 
 /**
  * Renders all 6 animated animal Racers with 3-frame stride/flight animation,
- * smooth remote damping (zero jitter), dynamic altitude shadows, footstep dust,
- * squash-and-stretch springs, and a 72-node pooled jetpack particle system.
+ * layered batching (Shadows -> Racer Sprites -> Particles -> YOU Tag) so Graphics
+ * never interrupts Sprite batching, and a zero-GC 72-node pooled Sprite particle system.
  */
 export class RacerView {
-  private readonly racerLayer: Node;
+  private readonly shadowLayer: Node;
+  private readonly spriteLayer: Node;
   private readonly particleLayer: Node;
+  private readonly youTagBg: Node;
+  private readonly youTagLabelNode: Node;
+
   private readonly spriteSets = new Map<CharacterId, RacerSpriteSet>();
   private readonly slots = new Map<number, RacerVisualSlot>();
+  private readonly activeIdsScratch = new Set<number>();
+  private readonly colorCache = new Map<string, Color>();
   private readonly particlePool: NodePoolManager;
   private readonly activeParticles: ParticleState[] = [];
   private timeSec = 0;
 
   public constructor(racerLayer: Node, particleLayer: Node) {
-    this.racerLayer = racerLayer;
+    const atlas = getProceduralAtlas();
+
+    // Separate sublayers inside racerLayer: all shadows batch with Course/Background,
+    // followed by all 6 character sprites consecutively (zero batch breaks).
+    this.shadowLayer = new Node('ShadowLayer');
+    this.shadowLayer.layer = racerLayer.layer;
+    racerLayer.addChild(this.shadowLayer);
+
+    this.spriteLayer = new Node('RacerSpriteLayer');
+    this.spriteLayer.layer = racerLayer.layer;
+    racerLayer.addChild(this.spriteLayer);
+
     this.particleLayer = particleLayer;
+
+    // Single reusable "YOU" tag placed above particles (pill batches with particles).
+    this.youTagBg = new Node('YouTagBg');
+    this.youTagBg.layer = particleLayer.layer;
+    this.youTagBg.addComponent(UITransform).setContentSize(48, 22);
+    const tagSprite = this.youTagBg.addComponent(Sprite);
+    tagSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    tagSprite.spriteFrame = atlas.pill;
+    tagSprite.color = hexColor(PALETTE.accentPink);
+    this.youTagBg.active = false;
+    particleLayer.addChild(this.youTagBg);
+
+    this.youTagLabelNode = new Node('YouTagLabel');
+    this.youTagLabelNode.layer = particleLayer.layer;
+    this.youTagLabelNode.addComponent(UITransform).setContentSize(48, 22);
+    const tagLabel = this.youTagLabelNode.addComponent(Label);
+    tagLabel.string = 'YOU';
+    tagLabel.fontSize = 12;
+    tagLabel.lineHeight = 16;
+    tagLabel.isBold = true;
+    tagLabel.color = hexColor('#FFFFFF');
+    tagLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
+    tagLabel.verticalAlign = Label.VerticalAlign.CENTER;
+    this.youTagLabelNode.active = false;
+    particleLayer.addChild(this.youTagLabelNode);
 
     this.particlePool = new NodePoolManager({
       factory: () => {
         const node = new Node('FlameParticle');
+        node.layer = particleLayer.layer;
+        node.addComponent(UITransform).setContentSize(16, 16);
         node.addComponent(UIOpacity);
-        const g = node.addComponent(Graphics);
-        g.fillColor = hexColor(PALETTE.starGold);
-        g.circle(0, 0, 8);
-        g.fill();
+        const sprite = node.addComponent(Sprite);
+        sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+        sprite.spriteFrame = atlas.circle;
         return node;
       },
       initialSize: 36,
@@ -130,10 +176,15 @@ export class RacerView {
 
   public updateRacers(racers: readonly RacerRenderState[], cameraX: number, dt: number): void {
     this.timeSec += dt;
-    const activeIds = new Set<number>();
+    this.activeIdsScratch.clear();
+    let localTagVisible = false;
 
-    for (const r of racers) {
-      activeIds.add(r.racerId);
+    for (let i = 0; i < racers.length; i += 1) {
+      const r = racers[i];
+      if (r === undefined) {
+        continue;
+      }
+      this.activeIdsScratch.add(r.racerId);
       let slot = this.slots.get(r.racerId);
       if (slot === undefined) {
         slot = this.createSlot(r);
@@ -145,8 +196,6 @@ export class RacerView {
         this.applyPoseFrame(slot, slot.pose, true);
       }
 
-      // Smooth visual coordinates: local player is already fixed-timestep interpolated;
-      // remote racers get gentle exponential damping to eliminate residual network jitter.
       if (!slot.initializedPos || Math.abs(r.x - slot.displayX) > 10) {
         slot.displayX = r.x;
         slot.displayY = r.y;
@@ -169,7 +218,6 @@ export class RacerView {
 
       if (slot.wasAirborne && !airborne) {
         slot.squash = 0.76;
-        // Little landing dust puff
         this.spawnParticle(screenX - 10, TRACK_GROUND_OFFSET_Y + 4, -75, 25, 0.24, '#FFFFFF', 7);
         this.spawnParticle(screenX + 10, TRACK_GROUND_OFFSET_Y + 4, 40, 22, 0.24, '#FFFFFF', 6);
       } else if (!slot.wasAirborne && airborne && jetting) {
@@ -178,18 +226,16 @@ export class RacerView {
       slot.wasAirborne = airborne;
       slot.squash += (1 - slot.squash) * Math.min(1, dt * 12);
 
-      // Advance running stride phase proportional to horizontal speed.
       const isMoving = r.vx > 1;
       const strideSpeed = isMoving ? Math.max(8, r.vx * 0.42) : 4.5;
       slot.stridePhase += dt * strideSpeed;
 
-      // Choose animation pose: superhero fly when airborne/jetting, alternating stride on ground.
       let targetPose: PoseKey;
       if (airborne || jetting) {
         targetPose = 'fly';
       } else if (isMoving) {
-        targetPose = Math.floor(slot.stridePhase / Math.PI) % 2 === 0 ? 'run1' : 'run2';
         const stepHalf = Math.floor(slot.stridePhase / Math.PI);
+        targetPose = stepHalf % 2 === 0 ? 'run1' : 'run2';
         if (stepHalf !== slot.lastStepHalf) {
           slot.lastStepHalf = stepHalf;
           if (this.activeParticles.length < 64) {
@@ -209,26 +255,24 @@ export class RacerView {
       }
       this.applyPoseFrame(slot, targetPose, false);
 
-      // Pin shadow to ground & scale smoothly with altitude.
-      slot.root.setPosition(screenX, TRACK_GROUND_OFFSET_Y, 0);
+      // Pin shadow to ground & scale smoothly with altitude (batched in shadowLayer).
+      slot.shadow.setPosition(screenX, TRACK_GROUND_OFFSET_Y, 0);
       const shadowScale = Math.max(0.3, 1 - slot.displayY / 13);
       slot.shadow.setScale(shadowScale, shadowScale * 0.44, 1);
 
-      // Expressive stride bounce + rhythmic squash + velocity-driven flight pitch.
       const runBob = airborne
         ? Math.sin(this.timeSec * 8 + r.racerId) * 2.5
         : isMoving
           ? Math.abs(Math.sin(slot.stridePhase)) * 12
           : Math.abs(Math.sin(slot.stridePhase * 0.7)) * 4;
-      const localY = screenY - TRACK_GROUND_OFFSET_Y + runBob;
-      slot.spriteHolder.setPosition(0, localY, 0);
+      const worldScreenY = screenY + runBob;
+      slot.spriteHolder.setPosition(screenX, worldScreenY, 0);
 
       const strideStretch = !airborne && isMoving ? 1 + Math.sin(slot.stridePhase * 2) * 0.055 : 1;
       const scaleY = slot.squash * strideStretch;
       const scaleX = 1 / scaleY;
       slot.spriteHolder.setScale(scaleX, scaleY, 1);
 
-      // Positive Z rotation in Cocos tilts CCW (nose UP when facing RIGHT).
       const targetTilt =
         airborne || jetting
           ? clamp(r.vy * 1.1, -12, 16)
@@ -238,16 +282,15 @@ export class RacerView {
       slot.smoothTilt += (targetTilt - slot.smoothTilt) * Math.min(1, dt * 14);
       slot.spriteHolder.setRotationFromEuler(0, 0, slot.smoothTilt);
 
-      // Stun invulnerability flash.
       slot.opacity.opacity = stunned && Math.floor(this.timeSec * 18) % 2 === 0 ? 135 : 255;
 
-      // Floating "YOU" marker above local racer.
-      slot.tagBg.active = r.isLocal;
       if (r.isLocal) {
-        slot.tagBg.setPosition(0, localY + 104, 0);
+        localTagVisible = true;
+        const tagY = worldScreenY + 104;
+        this.youTagBg.setPosition(screenX, tagY, 0);
+        this.youTagLabelNode.setPosition(screenX, tagY, 0);
       }
 
-      // Jetpack flame trail when thrusting or boosted.
       if ((jetting || boosted) && this.activeParticles.length < 68 && Math.random() < 0.9) {
         const flameColor = boosted
           ? PALETTE.boostPad
@@ -266,9 +309,13 @@ export class RacerView {
       }
     }
 
+    this.youTagBg.active = localTagVisible;
+    this.youTagLabelNode.active = localTagVisible;
+
     for (const [id, slot] of this.slots) {
-      if (!activeIds.has(id)) {
-        slot.root.destroy();
+      if (!this.activeIdsScratch.has(id)) {
+        slot.shadow.destroy();
+        slot.spriteHolder.destroy();
         this.slots.delete(id);
       }
     }
@@ -278,11 +325,23 @@ export class RacerView {
 
   public clear(): void {
     for (const slot of this.slots.values()) {
-      slot.root.destroy();
+      slot.shadow.destroy();
+      slot.spriteHolder.destroy();
     }
     this.slots.clear();
+    this.youTagBg.active = false;
+    this.youTagLabelNode.active = false;
     this.activeParticles.length = 0;
     this.particlePool.releaseAll();
+  }
+
+  private getCachedColor(hex: string): Color {
+    let color = this.colorCache.get(hex);
+    if (color === undefined) {
+      color = hexColor(hex);
+      this.colorCache.set(hex, color);
+    }
+    return color;
   }
 
   private spawnParticle(
@@ -295,18 +354,33 @@ export class RacerView {
     radius: number,
   ): void {
     const node = this.particlePool.acquire(this.particleLayer);
-    node.layer = this.particleLayer.layer;
+    // Keep particles before youTagBg/youTagLabelNode so all particles + pill stay batched.
+    node.setSiblingIndex(0);
     node.setPosition(x, y, 0);
-    const g = node.getComponent(Graphics);
-    if (g !== null) {
-      g.clear();
-      g.fillColor = hexColor(colorHex);
-      g.circle(0, 0, radius);
-      g.fill();
+    const baseScale = radius / 8;
+    node.setScale(baseScale, baseScale, 1);
+
+    const sprite = node.getComponent(Sprite);
+    if (sprite !== null) {
+      sprite.color = this.getCachedColor(colorHex);
     }
     const opacity = node.getComponent(UIOpacity) ?? node.addComponent(UIOpacity);
     opacity.opacity = 255;
-    this.activeParticles.push({ node, opacity, vx, vy, life, maxLife: life });
+
+    if (sprite !== null) {
+      this.activeParticles.push({
+        node,
+        sprite,
+        opacity,
+        x,
+        y,
+        vx,
+        vy,
+        baseScale,
+        life,
+        maxLife: life,
+      });
+    }
   }
 
   private updateParticles(dt: number): void {
@@ -318,37 +392,42 @@ export class RacerView {
       p.life -= dt;
       if (p.life <= 0) {
         this.particlePool.release(p.node);
-        this.activeParticles.splice(i, 1);
+        // Swap-with-last O(1) removal avoids shifting array elements.
+        const last = this.activeParticles.pop();
+        if (last !== undefined && i < this.activeParticles.length) {
+          this.activeParticles[i] = last;
+        }
         continue;
       }
-      const pos = p.node.getPosition();
-      p.node.setPosition(pos.x + p.vx * dt, pos.y + p.vy * dt, 0);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.node.setPosition(p.x, p.y, 0);
       const ratio = p.life / p.maxLife;
-      p.node.setScale(ratio, ratio, 1);
+      const sc = p.baseScale * ratio;
+      p.node.setScale(sc, sc, 1);
       p.opacity.opacity = Math.round(ratio * 255);
     }
   }
 
   private createSlot(r: RacerRenderState): RacerVisualSlot {
-    const root = new Node(`Racer_${String(r.racerId)}`);
-    root.layer = this.racerLayer.layer;
-    this.racerLayer.addChild(root);
+    const atlas = getProceduralAtlas();
 
-    const shadow = new Node('Shadow');
-    shadow.layer = this.racerLayer.layer;
-    const sg = shadow.addComponent(Graphics);
-    sg.fillColor = hexColor(PALETTE.inkDark, 52);
-    sg.ellipse(0, 0, 32, 15);
-    sg.fill();
-    root.addChild(shadow);
+    const shadow = new Node(`Shadow_${String(r.racerId)}`);
+    shadow.layer = this.shadowLayer.layer;
+    shadow.addComponent(UITransform).setContentSize(64, 30);
+    const shadowSprite = shadow.addComponent(Sprite);
+    shadowSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    shadowSprite.spriteFrame = atlas.circle;
+    shadowSprite.color = hexColor(PALETTE.inkDark, 56);
+    this.shadowLayer.addChild(shadow);
 
-    const spriteHolder = new Node('SpriteHolder');
-    spriteHolder.layer = this.racerLayer.layer;
+    const spriteHolder = new Node(`Racer_${String(r.racerId)}`);
+    spriteHolder.layer = this.spriteLayer.layer;
     const opacity = spriteHolder.addComponent(UIOpacity);
-    root.addChild(spriteHolder);
+    this.spriteLayer.addChild(spriteHolder);
 
     const spriteNode = new Node('CharacterSprite');
-    spriteNode.layer = this.racerLayer.layer;
+    spriteNode.layer = this.spriteLayer.layer;
     const ui = spriteNode.addComponent(UITransform);
     ui.setContentSize(92, 92);
     ui.setAnchorPoint(0.5, 0.04);
@@ -357,43 +436,21 @@ export class RacerView {
     spriteHolder.addChild(spriteNode);
 
     const fallback = new Node('FallbackBadge');
-    fallback.layer = this.racerLayer.layer;
-    const fg = fallback.addComponent(Graphics);
+    fallback.layer = this.spriteLayer.layer;
+    fallback.setPosition(0, 40, 0);
+    fallback.addComponent(UITransform).setContentSize(56, 56);
+    const fallbackSprite = fallback.addComponent(Sprite);
+    fallbackSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    fallbackSprite.spriteFrame = atlas.circle;
     const meta = CHARACTER_ROSTER[r.characterId] ?? CHARACTER_ROSTER[0];
-    fg.fillColor = hexColor(meta !== undefined ? meta.primaryHex : PALETTE.accentPink);
-    fg.strokeColor = hexColor('#FFFFFF');
-    fg.lineWidth = 4;
-    fg.circle(0, 40, 28);
-    fg.fill();
-    fg.stroke();
+    fallbackSprite.color = hexColor(meta !== undefined ? meta.primaryHex : PALETTE.accentPink);
     spriteHolder.addChild(fallback);
 
-    const tagBg = new Node('YouTag');
-    tagBg.layer = this.racerLayer.layer;
-    const tg = tagBg.addComponent(Graphics);
-    tg.fillColor = hexColor(PALETTE.accentPink);
-    tg.roundRect(-24, -10, 48, 22, 11);
-    tg.fill();
-    const tagLabelNode = new Node('YouLabel');
-    tagLabelNode.layer = this.racerLayer.layer;
-    tagLabelNode.addComponent(UITransform).setContentSize(48, 22);
-    const tagLabel = tagLabelNode.addComponent(Label);
-    tagLabel.string = 'YOU';
-    tagLabel.fontSize = 12;
-    tagLabel.isBold = true;
-    tagLabel.color = hexColor('#FFFFFF');
-    tagLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
-    tagLabel.verticalAlign = Label.VerticalAlign.CENTER;
-    tagBg.addChild(tagLabelNode);
-    root.addChild(tagBg);
-
     const slot: RacerVisualSlot = {
-      root,
       spriteHolder,
       sprite,
       fallback,
       shadow,
-      tagBg,
       opacity,
       squash: 1,
       wasAirborne: false,
@@ -419,7 +476,7 @@ export class RacerView {
     const set = this.spriteSets.get(slot.characterId);
     if (set !== undefined) {
       const frame = set[pose];
-      slot.sprite.node.layer = this.racerLayer.layer;
+      slot.sprite.node.layer = this.spriteLayer.layer;
       slot.sprite.node.active = true;
       slot.sprite.sizeMode = Sprite.SizeMode.CUSTOM;
       slot.sprite.spriteFrame = frame;

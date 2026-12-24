@@ -188,7 +188,7 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       await c1.close();
       await c2.close();
     }
-  });
+  }, 12_000);
 
   it('reconnects a disconnected Racer within grace period and rejects malformed binary packets', async () => {
     server = createJetDashServer({

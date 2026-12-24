@@ -44,6 +44,7 @@ export class NodePoolManager {
 
   public acquire(parent: Node): Node {
     const node = this.pool.acquire();
+    node.layer = parent.layer;
     node.active = true;
     parent.addChild(node);
     return node;

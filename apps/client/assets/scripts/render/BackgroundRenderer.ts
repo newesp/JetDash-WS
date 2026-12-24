@@ -1,4 +1,4 @@
-import { Graphics, Node, UITransform } from 'cc';
+import { Node, Sprite, type SpriteFrame, UITransform } from 'cc';
 import {
   DESIGN_HEIGHT,
   DESIGN_WIDTH,
@@ -7,6 +7,7 @@ import {
   WORLD_PX_PER_METER,
   hexColor,
 } from '../config';
+import { getProceduralAtlas } from './ProceduralAtlas';
 
 interface CloudSlot {
   readonly node: Node;
@@ -17,7 +18,8 @@ interface CloudSlot {
 
 /**
  * Candy-pastel parallax sky, fluffy clouds, layered hills, and scrolling race track.
- * Uses pure transform translation per frame (zero per-frame Graphics redraws).
+ * Every element uses SpriteFrames from the single ProceduralAtlas Texture2D so the
+ * entire background collapses into 1 WebGL Draw Call with pure transform translation.
  */
 export class BackgroundRenderer {
   private readonly root: Node;
@@ -29,6 +31,7 @@ export class BackgroundRenderer {
 
   public constructor(parent: Node) {
     this.root = new Node('BackgroundLayer');
+    this.root.layer = parent.layer;
     parent.addChild(this.root);
 
     this.buildSky();
@@ -38,15 +41,19 @@ export class BackgroundRenderer {
   }
 
   public update(cameraX: number): void {
-    for (const cloud of this.clouds) {
+    const worldPx = cameraX * WORLD_PX_PER_METER;
+
+    for (let i = 0; i < this.clouds.length; i += 1) {
+      const cloud = this.clouds[i];
+      if (cloud === undefined) {
+        continue;
+      }
       const offset =
-        (((cloud.baseX - cameraX * WORLD_PX_PER_METER * 0.14) % this.spanWidth) + this.spanWidth) %
-        this.spanWidth;
+        (((cloud.baseX - worldPx * 0.14) % this.spanWidth) + this.spanWidth) % this.spanWidth;
       cloud.node.setPosition(offset - this.spanWidth * 0.5, cloud.y, 0);
     }
 
-    const farScroll =
-      (((cameraX * WORLD_PX_PER_METER * 0.22) % DESIGN_WIDTH) + DESIGN_WIDTH) % DESIGN_WIDTH;
+    const farScroll = (((worldPx * 0.22) % DESIGN_WIDTH) + DESIGN_WIDTH) % DESIGN_WIDTH;
     for (let i = 0; i < this.farHills.length; i += 1) {
       const hill = this.farHills[i];
       if (hill !== undefined) {
@@ -58,8 +65,7 @@ export class BackgroundRenderer {
       }
     }
 
-    const nearScroll =
-      (((cameraX * WORLD_PX_PER_METER * 0.44) % DESIGN_WIDTH) + DESIGN_WIDTH) % DESIGN_WIDTH;
+    const nearScroll = (((worldPx * 0.44) % DESIGN_WIDTH) + DESIGN_WIDTH) % DESIGN_WIDTH;
     for (let i = 0; i < this.nearHills.length; i += 1) {
       const hill = this.nearHills[i];
       if (hill !== undefined) {
@@ -72,7 +78,7 @@ export class BackgroundRenderer {
     }
 
     const curbStep = 64;
-    const curbScroll = (((cameraX * WORLD_PX_PER_METER) % curbStep) + curbStep) % curbStep;
+    const curbScroll = ((worldPx % curbStep) + curbStep) % curbStep;
     for (let i = 0; i < this.curbs.length; i += 1) {
       const curb = this.curbs[i];
       if (curb !== undefined) {
@@ -85,40 +91,49 @@ export class BackgroundRenderer {
     }
   }
 
+  private createSpriteNode(
+    name: string,
+    frame: SpriteFrame,
+    w: number,
+    h: number,
+    anchorX = 0.5,
+    anchorY = 0.5,
+  ): { readonly node: Node; readonly sprite: Sprite } {
+    const node = new Node(name);
+    node.layer = this.root.layer;
+    const ui = node.addComponent(UITransform);
+    ui.setContentSize(w, h);
+    ui.setAnchorPoint(anchorX, anchorY);
+    const sprite = node.addComponent(Sprite);
+    sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    sprite.spriteFrame = frame;
+    this.root.addChild(node);
+    return { node, sprite };
+  }
+
   private buildSky(): void {
-    const skyNode = new Node('SkyBands');
-    const g = skyNode.addComponent(Graphics);
-    const halfW = DESIGN_WIDTH * 0.8;
+    const atlas = getProceduralAtlas();
+    const fullW = DESIGN_WIDTH * 1.6;
 
-    g.fillColor = hexColor(PALETTE.skyTop);
-    g.rect(-halfW, 80, halfW * 2, DESIGN_HEIGHT * 0.6);
-    g.fill();
+    const top = this.createSpriteNode('SkyTop', atlas.white, fullW, DESIGN_HEIGHT * 0.6, 0.5, 0);
+    top.node.setPosition(0, 80, 0);
+    top.sprite.color = hexColor(PALETTE.skyTop);
 
-    g.fillColor = hexColor(PALETTE.skyMid);
-    g.rect(-halfW, -80, halfW * 2, 240);
-    g.fill();
+    const mid = this.createSpriteNode('SkyMid', atlas.white, fullW, 240, 0.5, 0);
+    mid.node.setPosition(0, -80, 0);
+    mid.sprite.color = hexColor(PALETTE.skyMid);
 
-    g.fillColor = hexColor(PALETTE.skyHorizon);
-    g.rect(-halfW, TRACK_GROUND_OFFSET_Y, halfW * 2, 180);
-    g.fill();
-
-    this.root.addChild(skyNode);
+    const horizon = this.createSpriteNode('SkyHorizon', atlas.white, fullW, 180, 0.5, 0);
+    horizon.node.setPosition(0, TRACK_GROUND_OFFSET_Y, 0);
+    horizon.sprite.color = hexColor(PALETTE.skyHorizon);
   }
 
   private buildClouds(): void {
+    const atlas = getProceduralAtlas();
     for (let i = 0; i < 8; i += 1) {
-      const node = new Node(`Cloud_${String(i)}`);
-      const g = node.addComponent(Graphics);
-      g.fillColor = hexColor(PALETTE.cloud, 232);
-      g.circle(-28, 0, 26);
-      g.circle(0, 12, 34);
-      g.circle(32, 2, 26);
-      g.circle(4, -6, 28);
-      g.fill();
-
+      const { node } = this.createSpriteNode(`Cloud_${String(i)}`, atlas.cloud, 120, 74);
       const scale = 0.72 + (i % 3) * 0.24;
       node.setScale(scale, scale, 1);
-      this.root.addChild(node);
 
       this.clouds.push({
         node,
@@ -130,65 +145,47 @@ export class BackgroundRenderer {
   }
 
   private buildHills(): void {
+    const atlas = getProceduralAtlas();
     for (let tile = 0; tile < 2; tile += 1) {
-      const far = new Node(`FarHill_${String(tile)}`);
-      const fg = far.addComponent(Graphics);
-      fg.fillColor = hexColor(PALETTE.hillFar);
-      fg.moveTo(0, 0);
-      for (let x = 0; x <= DESIGN_WIDTH; x += 40) {
-        const y =
-          70 +
-          Math.sin((x / DESIGN_WIDTH) * Math.PI * 4) * 38 +
-          Math.cos((x / DESIGN_WIDTH) * Math.PI * 2) * 18;
-        fg.lineTo(x, y);
-      }
-      fg.lineTo(DESIGN_WIDTH, 0);
-      fg.close();
-      fg.fill();
-      this.root.addChild(far);
-      this.farHills.push(far);
-
-      const near = new Node(`NearHill_${String(tile)}`);
-      const ng = near.addComponent(Graphics);
-      ng.fillColor = hexColor(PALETTE.hillNear);
-      ng.moveTo(0, 0);
-      for (let x = 0; x <= DESIGN_WIDTH; x += 32) {
-        const y = 32 + Math.sin((x / DESIGN_WIDTH) * Math.PI * 6 + 0.8) * 24;
-        ng.lineTo(x, y);
-      }
-      ng.lineTo(DESIGN_WIDTH, 0);
-      ng.close();
-      ng.fill();
-      this.root.addChild(near);
-      this.nearHills.push(near);
+      const far = this.createSpriteNode(
+        `FarHill_${String(tile)}`,
+        atlas.farHill,
+        DESIGN_WIDTH,
+        142,
+        0,
+        0,
+      );
+      this.farHills.push(far.node);
+    }
+    for (let tile = 0; tile < 2; tile += 1) {
+      const near = this.createSpriteNode(
+        `NearHill_${String(tile)}`,
+        atlas.nearHill,
+        DESIGN_WIDTH,
+        92,
+        0,
+        0,
+      );
+      this.nearHills.push(near.node);
     }
   }
 
   private buildGround(): void {
-    const groundNode = new Node('TrackGround');
-    groundNode.addComponent(UITransform).setContentSize(DESIGN_WIDTH * 1.6, 220);
-    const g = groundNode.addComponent(Graphics);
-    const halfW = DESIGN_WIDTH * 0.8;
+    const atlas = getProceduralAtlas();
+    const fullW = DESIGN_WIDTH * 1.6;
 
-    g.fillColor = hexColor(PALETTE.grassTop);
-    g.rect(-halfW, TRACK_GROUND_OFFSET_Y - 12, halfW * 2, 16);
-    g.fill();
+    const grass = this.createSpriteNode('TrackGrass', atlas.white, fullW, 16, 0.5, 0);
+    grass.node.setPosition(0, TRACK_GROUND_OFFSET_Y - 12, 0);
+    grass.sprite.color = hexColor(PALETTE.grassTop);
 
-    g.fillColor = hexColor(PALETTE.trackBody);
-    g.rect(-halfW, TRACK_GROUND_OFFSET_Y - 220, halfW * 2, 208);
-    g.fill();
-
-    this.root.addChild(groundNode);
+    const body = this.createSpriteNode('TrackBody', atlas.white, fullW, 208, 0.5, 0);
+    body.node.setPosition(0, TRACK_GROUND_OFFSET_Y - 220, 0);
+    body.sprite.color = hexColor(PALETTE.trackBody);
 
     const curbCount = Math.ceil((DESIGN_WIDTH * 1.35) / 64) + 2;
     for (let i = 0; i < curbCount; i += 1) {
-      const curb = new Node(`Curb_${String(i)}`);
-      const cg = curb.addComponent(Graphics);
-      cg.fillColor = hexColor(PALETTE.curbCoral);
-      cg.roundRect(-16, -6, 32, 12, 5);
-      cg.fill();
-      this.root.addChild(curb);
-      this.curbs.push(curb);
+      const { node } = this.createSpriteNode(`Curb_${String(i)}`, atlas.curb, 36, 14);
+      this.curbs.push(node);
     }
   }
 }

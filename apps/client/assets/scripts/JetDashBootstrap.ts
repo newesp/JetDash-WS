@@ -42,7 +42,6 @@ export class JetDashBootstrap extends Component {
 
   protected override update(dt: number): void {
     this.controller?.tick(dt);
-    this.syncLayerTree(this.node, this.node.layer);
   }
 
   protected override onDestroy(): void {

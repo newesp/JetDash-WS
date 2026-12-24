@@ -1,5 +1,6 @@
-import { Button, Graphics, Label, Node, UITransform, view } from 'cc';
+import { Button, type Color, Label, Node, Sprite, UITransform, view } from 'cc';
 import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import { getProceduralAtlas } from '../render/ProceduralAtlas';
 import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index';
 
 export interface HudRacerProgress {
@@ -9,40 +10,158 @@ export interface HudRacerProgress {
   readonly isLocal: boolean;
 }
 
+interface ProgressDotSlot {
+  readonly outerNode: Node;
+  readonly innerNode: Node;
+  readonly innerSprite: Sprite;
+  characterId: number;
+  isLocal: boolean;
+}
+
 /**
- * In-match HUD: Rank pill, Course progress bar with 6 racer dots, Star counter,
- * RTT indicator, mute toggle, animated Jetpack Energy bar, and countdown/callout banner.
+ * In-match HUD using layered ProceduralAtlas sprites (all HUD pills, bars, and dots
+ * merge into 1 Draw Call), transform-scaled bars (zero per-frame Graphics redraws),
+ * dirty-checked labels, and cached responsive layout.
  */
 export class HudView {
   public readonly root: Node;
-  private readonly rankNode: Node;
-  private readonly progNode: Node;
-  private readonly starNode: Node;
-  private readonly rttNode: Node;
-  private readonly muteNode: Node;
-  private readonly energyPill: Node;
-  private readonly hintNode: Node;
+  private readonly bgLayer: Node;
+  private readonly textLayer: Node;
+
+  private readonly rankBg: Node;
+  private readonly progBg: Node;
+  private readonly starBg: Node;
+  private readonly rttBg: Node;
+  private readonly muteBg: Node;
+  private readonly energyBg: Node;
+  private readonly energyTrack: Node;
+  private readonly energyFillNode: Node;
+  private readonly energyFillSprite: Sprite;
+  private readonly progressFillNode: Node;
+  private readonly hintBg: Node;
+
+  private readonly rankLabelNode: Node;
+  private readonly starLabelNode: Node;
+  private readonly rttLabelNode: Node;
+  private readonly muteLabelNode: Node;
+  private readonly energyTitleNode: Node;
+  private readonly hintLabelNode: Node;
+
   private readonly rankLabel: Label;
   private readonly starLabel: Label;
   private readonly rttLabel: Label;
   private readonly muteLabel: Label;
-  private readonly energyBar: Graphics;
-  private readonly progressFill: Graphics;
-  private readonly progressDots: Node[] = [];
-  private readonly bannerLabel: Label;
+
+  private readonly progressDots: ProgressDotSlot[] = [];
   private readonly bannerBg: Node;
+  private readonly bannerLabel: Label;
   private readonly barWidth = 340;
+
+  private readonly energyColorNormal: Color = hexColor(PALETTE.accentOrange);
+  private readonly energyColorLow: Color = hexColor(PALETTE.accentRed);
+  private readonly dotColorCache = new Map<number, Color>();
+
   private calloutTimer = 0;
+  private lastRank = -1;
+  private lastStars = -1;
+  private lastRttMs = -1;
+  private lastEnergyLow = false;
+  private lastVisW = -1;
+  private lastVisH = -1;
+  private progCenterX = -30;
+  private progCenterY = DESIGN_HEIGHT * 0.5 - 42;
 
   public constructor(parent: Node, onToggleMute: () => boolean) {
+    const atlas = getProceduralAtlas();
+
     this.root = new Node('HudLayer');
+    this.root.layer = parent.layer;
     this.root.addComponent(UITransform).setContentSize(DESIGN_WIDTH, DESIGN_HEIGHT);
     parent.addChild(this.root);
 
-    // Top-left Rank pill
-    this.rankNode = this.createPill(-DESIGN_WIDTH * 0.5 + 88, DESIGN_HEIGHT * 0.5 - 42, 130, 48);
-    this.rankLabel = this.createLabel(
-      this.rankNode,
+    // Layer 0: All HUD shapes share ProceduralAtlas Texture2D -> 1 Draw Call.
+    this.bgLayer = new Node('HudBgLayer');
+    this.bgLayer.layer = parent.layer;
+    this.root.addChild(this.bgLayer);
+
+    // Layer 1: All HUD Labels render consecutively after shapes.
+    this.textLayer = new Node('HudTextLayer');
+    this.textLayer.layer = parent.layer;
+    this.root.addChild(this.textLayer);
+
+    // Pills & bar backgrounds
+    this.rankBg = this.createPillBg('RankBg', 130, 48, '#FFFFFF', 238);
+    this.progBg = this.createPillBg('ProgressBg', this.barWidth, 20, '#FFFFFF', 225);
+
+    this.progressFillNode = new Node('ProgressFill');
+    this.progressFillNode.layer = parent.layer;
+    const pfUi = this.progressFillNode.addComponent(UITransform);
+    pfUi.setContentSize(this.barWidth - 8, 12);
+    pfUi.setAnchorPoint(0, 0.5);
+    const pfSprite = this.progressFillNode.addComponent(Sprite);
+    pfSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    pfSprite.spriteFrame = atlas.white;
+    pfSprite.color = hexColor(PALETTE.accentSky);
+    this.bgLayer.addChild(this.progressFillNode);
+
+    for (let i = 0; i < 6; i += 1) {
+      const outerNode = new Node(`DotOuter_${String(i)}`);
+      outerNode.layer = parent.layer;
+      outerNode.addComponent(UITransform).setContentSize(16, 16);
+      const outerSprite = outerNode.addComponent(Sprite);
+      outerSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      outerSprite.spriteFrame = atlas.circle;
+      outerSprite.color = hexColor('#FFFFFF');
+      outerNode.active = false;
+      this.bgLayer.addChild(outerNode);
+
+      const innerNode = new Node(`DotInner_${String(i)}`);
+      innerNode.layer = parent.layer;
+      innerNode.addComponent(UITransform).setContentSize(12, 12);
+      const innerSprite = innerNode.addComponent(Sprite);
+      innerSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      innerSprite.spriteFrame = atlas.circle;
+      innerNode.active = false;
+      this.bgLayer.addChild(innerNode);
+
+      this.progressDots.push({
+        outerNode,
+        innerNode,
+        innerSprite,
+        characterId: -1,
+        isLocal: false,
+      });
+    }
+
+    this.starBg = this.createPillBg('StarBg', 108, 44, '#FFFFFF', 238);
+    this.rttBg = this.createPillBg('RttBg', 92, 44, '#FFFFFF', 238);
+    this.muteBg = this.createPillBg('MuteBg', 52, 44, '#FFFFFF', 238);
+    const muteBtn = this.muteBg.addComponent(Button);
+    muteBtn.transition = Button.Transition.SCALE;
+    this.muteBg.on(Button.EventType.CLICK, () => {
+      const muted = onToggleMute();
+      this.muteLabel.string = muted ? '🔇' : '🔊';
+    });
+
+    this.energyBg = this.createPillBg('EnergyPillBg', 250, 42, '#FFFFFF', 238);
+    this.energyTrack = this.createPillBg('EnergyTrack', 172, 16, '#E2E8F0', 255);
+
+    this.energyFillNode = new Node('EnergyFill');
+    this.energyFillNode.layer = parent.layer;
+    const efUi = this.energyFillNode.addComponent(UITransform);
+    efUi.setContentSize(172, 14);
+    efUi.setAnchorPoint(0, 0.5);
+    this.energyFillSprite = this.energyFillNode.addComponent(Sprite);
+    this.energyFillSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    this.energyFillSprite.spriteFrame = atlas.white;
+    this.energyFillSprite.color = this.energyColorNormal;
+    this.bgLayer.addChild(this.energyFillNode);
+
+    this.hintBg = this.createPillBg('HintBg', 260, 36, PALETTE.inkDark, 140);
+
+    // Text labels in textLayer (all consecutive)
+    const rankObj = this.createLabel(
+      this.textLayer,
       '#1 / 6',
       22,
       PALETTE.accentPink,
@@ -50,88 +169,65 @@ export class HudView {
       120,
       40,
     );
+    this.rankLabelNode = rankObj.node;
+    this.rankLabel = rankObj.label;
 
-    // Top-center Progress bar
-    this.progNode = new Node('ProgressBar');
-    this.progNode.setPosition(0, DESIGN_HEIGHT * 0.5 - 42, 0);
-    const pg = this.progNode.addComponent(Graphics);
-    pg.fillColor = hexColor('#FFFFFF', 225);
-    pg.roundRect(-this.barWidth * 0.5, -10, this.barWidth, 20, 10);
-    pg.fill();
+    const starObj = this.createLabel(this.textLayer, '★ 0', 18, PALETTE.accentAmber, true, 96, 36);
+    this.starLabelNode = starObj.node;
+    this.starLabel = starObj.label;
 
-    const fillNode = new Node('ProgressFill');
-    this.progressFill = fillNode.addComponent(Graphics);
-    this.progNode.addChild(fillNode);
+    const rttObj = this.createLabel(this.textLayer, '-- ms', 14, PALETTE.accentMint, true, 82, 34);
+    this.rttLabelNode = rttObj.node;
+    this.rttLabel = rttObj.label;
 
-    for (let i = 0; i < 6; i += 1) {
-      const dot = new Node(`Dot_${String(i)}`);
-      dot.addComponent(Graphics);
-      dot.active = false;
-      this.progNode.addChild(dot);
-      this.progressDots.push(dot);
-    }
-    this.root.addChild(this.progNode);
+    const muteObj = this.createLabel(this.textLayer, '🔊', 20, PALETTE.inkDark, false, 48, 36);
+    this.muteLabelNode = muteObj.node;
+    this.muteLabel = muteObj.label;
 
-    // Top-right Stars + RTT + Mute
-    this.starNode = this.createPill(DESIGN_WIDTH * 0.5 - 245, DESIGN_HEIGHT * 0.5 - 42, 108, 44);
-    this.starLabel = this.createLabel(this.starNode, '★ 0', 18, PALETTE.accentAmber, true, 96, 36);
-
-    this.rttNode = this.createPill(DESIGN_WIDTH * 0.5 - 134, DESIGN_HEIGHT * 0.5 - 42, 92, 44);
-    this.rttLabel = this.createLabel(this.rttNode, '-- ms', 14, PALETTE.accentMint, true, 82, 34);
-
-    this.muteNode = this.createPill(DESIGN_WIDTH * 0.5 - 50, DESIGN_HEIGHT * 0.5 - 42, 52, 44);
-    this.muteLabel = this.createLabel(this.muteNode, '🔊', 20, PALETTE.inkDark, false, 48, 36);
-    const muteBtn = this.muteNode.addComponent(Button);
-    muteBtn.transition = Button.Transition.SCALE;
-    this.muteNode.on(Button.EventType.CLICK, () => {
-      const muted = onToggleMute();
-      this.muteLabel.string = muted ? '🔇' : '🔊';
-    });
-
-    // Bottom-left Jetpack Energy gauge
-    this.energyPill = this.createPill(
-      -DESIGN_WIDTH * 0.5 + 150,
-      -DESIGN_HEIGHT * 0.5 + 48,
-      250,
-      42,
+    const energyTitleObj = this.createLabel(
+      this.textLayer,
+      '噴射',
+      14,
+      PALETTE.inkDark,
+      true,
+      48,
+      28,
     );
-    this.createLabel(this.energyPill, '噴射', 14, PALETTE.inkDark, true, 48, 28).node.setPosition(
-      -88,
-      0,
-      0,
+    this.energyTitleNode = energyTitleObj.node;
+
+    const hintObj = this.createLabel(
+      this.textLayer,
+      '空白鍵 / 長按畫面噴射',
+      14,
+      '#FFFFFF',
+      true,
+      240,
+      28,
     );
-    const barBg = new Node('EnergyBg');
-    barBg.setPosition(22, 0, 0);
-    const bg = barBg.addComponent(Graphics);
-    bg.fillColor = hexColor('#E2E8F0');
-    bg.roundRect(-86, -8, 172, 16, 8);
-    bg.fill();
-    this.energyBar = new Node('EnergyFill').addComponent(Graphics);
-    barBg.addChild(this.energyBar.node);
-    this.energyPill.addChild(barBg);
+    this.hintLabelNode = hintObj.node;
 
-    // Bottom-right subtle hint
-    this.hintNode = new Node('InputHint');
-    this.hintNode.setPosition(DESIGN_WIDTH * 0.5 - 165, -DESIGN_HEIGHT * 0.5 + 48, 0);
-    const hg = this.hintNode.addComponent(Graphics);
-    hg.fillColor = hexColor(PALETTE.inkDark, 140);
-    hg.roundRect(-130, -18, 260, 36, 18);
-    hg.fill();
-    this.createLabel(this.hintNode, '空白鍵 / 長按畫面噴射', 14, '#FFFFFF', true, 240, 28);
-    this.root.addChild(this.hintNode);
-
-    this.layoutResponsive();
-
-    // Center Countdown / Callout banner
+    // Center Countdown / Callout banner (above all HUD elements when visible)
     this.bannerBg = new Node('Banner');
+    this.bannerBg.layer = parent.layer;
     this.bannerBg.setPosition(0, 72, 0);
-    const bbg = this.bannerBg.addComponent(Graphics);
-    bbg.fillColor = hexColor('#FFFFFF', 240);
-    bbg.roundRect(-140, -40, 280, 80, 28);
-    bbg.fill();
-    this.bannerLabel = this.createLabel(this.bannerBg, '', 36, PALETTE.accentPink, true, 260, 68);
+    this.bannerBg.addComponent(UITransform).setContentSize(280, 80);
+    const bannerSprite = this.bannerBg.addComponent(Sprite);
+    bannerSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    bannerSprite.spriteFrame = atlas.pill;
+    bannerSprite.color = hexColor('#FFFFFF', 240);
+    this.bannerLabel = this.createLabel(
+      this.bannerBg,
+      '',
+      36,
+      PALETTE.accentPink,
+      true,
+      260,
+      68,
+    ).label;
     this.bannerBg.active = false;
     this.root.addChild(this.bannerBg);
+
+    this.layoutResponsive();
   }
 
   public setVisible(visible: boolean): void {
@@ -166,29 +262,42 @@ export class HudView {
       }
     }
 
-    this.rankLabel.string = `#${String(rank)} / 6`;
-    this.starLabel.string = `★ ${String(stars)}`;
-    this.rttLabel.string = rttMs > 0 ? `${String(rttMs)} ms` : '-- ms';
-
-    // Energy bar fill
-    const clampedEnergy = Math.max(0, Math.min(1, energy));
-    this.energyBar.clear();
-    this.energyBar.fillColor = hexColor(
-      clampedEnergy < 0.2 ? PALETTE.accentRed : PALETTE.accentOrange,
-    );
-    const fillW = Math.max(0, 172 * clampedEnergy);
-    if (fillW > 2) {
-      this.energyBar.roundRect(-86, -8, fillW, 16, 8);
-      this.energyBar.fill();
+    if (rank !== this.lastRank) {
+      this.lastRank = rank;
+      this.rankLabel.string = `#${String(rank)} / 6`;
+    }
+    if (stars !== this.lastStars) {
+      this.lastStars = stars;
+      this.starLabel.string = `★ ${String(stars)}`;
+    }
+    if (rttMs !== this.lastRttMs) {
+      this.lastRttMs = rttMs;
+      this.rttLabel.string = rttMs > 0 ? `${String(rttMs)} ms` : '-- ms';
     }
 
-    // Course progress dots
-    const localProgress = progressList.find((p) => p.isLocal)?.progress ?? 0;
-    this.progressFill.clear();
-    this.progressFill.fillColor = hexColor(PALETTE.accentSky);
-    const progW = Math.max(12, (this.barWidth - 8) * Math.max(0, Math.min(1, localProgress)));
-    this.progressFill.roundRect(-this.barWidth * 0.5 + 4, -6, progW, 12, 6);
-    this.progressFill.fill();
+    // Energy bar: pure scaleX update (zero Graphics clear/fill).
+    const clampedEnergy = Math.max(0, Math.min(1, energy));
+    this.energyFillNode.setScale(clampedEnergy, 1, 1);
+    const isLow = clampedEnergy < 0.2;
+    if (isLow !== this.lastEnergyLow) {
+      this.lastEnergyLow = isLow;
+      this.energyFillSprite.color = isLow ? this.energyColorLow : this.energyColorNormal;
+    }
+
+    // Course progress fill & dots
+    let localProgress = 0;
+    for (let i = 0; i < progressList.length; i += 1) {
+      const entry = progressList[i];
+      if (entry !== undefined && entry.isLocal) {
+        localProgress = entry.progress;
+        break;
+      }
+    }
+    const clampedLocalProg = Math.max(0.03, Math.min(1, localProgress));
+    this.progressFillNode.setScale(clampedLocalProg, 1, 1);
+
+    const barLeft = this.progCenterX - this.barWidth * 0.5 + 8;
+    const barSpan = this.barWidth - 16;
 
     for (let i = 0; i < this.progressDots.length; i += 1) {
       const dot = this.progressDots[i];
@@ -197,51 +306,96 @@ export class HudView {
         continue;
       }
       if (entry === undefined) {
-        dot.active = false;
+        dot.outerNode.active = false;
+        dot.innerNode.active = false;
         continue;
       }
-      dot.active = true;
+      dot.outerNode.active = true;
+      dot.innerNode.active = true;
+
       const clampedP = Math.max(0, Math.min(1, entry.progress));
-      dot.setPosition(-this.barWidth * 0.5 + 8 + (this.barWidth - 16) * clampedP, 0, 0);
-      const dg = dot.getComponent(Graphics);
-      if (dg !== null) {
-        const meta = CHARACTER_ROSTER[entry.characterId];
-        dg.clear();
-        dg.fillColor = hexColor(meta !== undefined ? meta.primaryHex : PALETTE.accentPink);
-        dg.strokeColor = hexColor('#FFFFFF');
-        dg.lineWidth = entry.isLocal ? 3 : 1.5;
-        dg.circle(0, 0, entry.isLocal ? 10 : 6);
-        dg.fill();
-        dg.stroke();
+      const dx = barLeft + barSpan * clampedP;
+      dot.outerNode.setPosition(dx, this.progCenterY, 0);
+      dot.innerNode.setPosition(dx, this.progCenterY, 0);
+
+      if (dot.characterId !== entry.characterId || dot.isLocal !== entry.isLocal) {
+        dot.characterId = entry.characterId;
+        dot.isLocal = entry.isLocal;
+        const outerSize = entry.isLocal ? 24 : 14;
+        const innerSize = entry.isLocal ? 18 : 11;
+        dot.outerNode.getComponent(UITransform)?.setContentSize(outerSize, outerSize);
+        dot.innerNode.getComponent(UITransform)?.setContentSize(innerSize, innerSize);
+        dot.innerSprite.color = this.getDotColor(entry.characterId);
       }
     }
   }
 
+  private getDotColor(characterId: CharacterId): Color {
+    let color = this.dotColorCache.get(characterId);
+    if (color === undefined) {
+      const meta = CHARACTER_ROSTER[characterId];
+      color = hexColor(meta !== undefined ? meta.primaryHex : PALETTE.accentPink);
+      this.dotColorCache.set(characterId, color);
+    }
+    return color;
+  }
+
   private layoutResponsive(): void {
     const visible = view.getVisibleSize();
+    if (visible.width === this.lastVisW && visible.height === this.lastVisH) {
+      return;
+    }
+    this.lastVisW = visible.width;
+    this.lastVisH = visible.height;
+
     const halfW = Math.max(460, visible.width * 0.5);
     const halfH = Math.max(300, visible.height * 0.5);
     const topY = halfH - 42;
     const bottomY = -halfH + 46;
 
-    this.rankNode.setPosition(-halfW + 82, topY, 0);
-    this.progNode.setPosition(-30, topY, 0);
-    this.starNode.setPosition(halfW - 238, topY, 0);
-    this.rttNode.setPosition(halfW - 128, topY, 0);
-    this.muteNode.setPosition(halfW - 44, topY, 0);
-    this.energyPill.setPosition(-halfW + 142, bottomY, 0);
-    this.hintNode.setPosition(halfW - 148, bottomY, 0);
+    const rankX = -halfW + 82;
+    this.progCenterX = -30;
+    this.progCenterY = topY;
+    const starX = halfW - 238;
+    const rttX = halfW - 128;
+    const muteX = halfW - 44;
+    const energyX = -halfW + 142;
+    const hintX = halfW - 148;
+
+    this.rankBg.setPosition(rankX, topY, 0);
+    this.rankLabelNode.setPosition(rankX, topY, 0);
+
+    this.progBg.setPosition(this.progCenterX, topY, 0);
+    this.progressFillNode.setPosition(this.progCenterX - this.barWidth * 0.5 + 4, topY, 0);
+
+    this.starBg.setPosition(starX, topY, 0);
+    this.starLabelNode.setPosition(starX, topY, 0);
+
+    this.rttBg.setPosition(rttX, topY, 0);
+    this.rttLabelNode.setPosition(rttX, topY, 0);
+
+    this.muteBg.setPosition(muteX, topY, 0);
+    this.muteLabelNode.setPosition(muteX, topY, 0);
+
+    this.energyBg.setPosition(energyX, bottomY, 0);
+    this.energyTitleNode.setPosition(energyX - 88, bottomY, 0);
+    this.energyTrack.setPosition(energyX + 22, bottomY, 0);
+    this.energyFillNode.setPosition(energyX + 22 - 86, bottomY, 0);
+
+    this.hintBg.setPosition(hintX, bottomY, 0);
+    this.hintLabelNode.setPosition(hintX, bottomY, 0);
   }
 
-  private createPill(x: number, y: number, w: number, h: number): Node {
-    const node = new Node('Pill');
+  private createPillBg(name: string, w: number, h: number, hex: string, alpha: number): Node {
+    const atlas = getProceduralAtlas();
+    const node = new Node(name);
+    node.layer = this.bgLayer.layer;
     node.addComponent(UITransform).setContentSize(w, h);
-    node.setPosition(x, y, 0);
-    const g = node.addComponent(Graphics);
-    g.fillColor = hexColor('#FFFFFF', 238);
-    g.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.5);
-    g.fill();
-    this.root.addChild(node);
+    const sprite = node.addComponent(Sprite);
+    sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    sprite.spriteFrame = atlas.pill;
+    sprite.color = hexColor(hex, alpha);
+    this.bgLayer.addChild(node);
     return node;
   }
 
@@ -253,8 +407,9 @@ export class HudView {
     isBold: boolean,
     w: number,
     h: number,
-  ): Label {
+  ): { readonly node: Node; readonly label: Label } {
     const node = new Node('Label');
+    node.layer = parent.layer;
     node.addComponent(UITransform).setContentSize(w, h);
     const label = node.addComponent(Label);
     label.string = text;
@@ -265,6 +420,6 @@ export class HudView {
     label.horizontalAlign = Label.HorizontalAlign.CENTER;
     label.verticalAlign = Label.VerticalAlign.CENTER;
     parent.addChild(node);
-    return label;
+    return { node, label };
   }
 }

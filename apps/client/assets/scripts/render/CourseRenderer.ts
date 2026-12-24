@@ -1,11 +1,13 @@
-import { Graphics, Node, UIOpacity } from 'cc';
-import { PALETTE, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER, hexColor } from '../config';
+import { Node, Sprite, type SpriteFrame, UIOpacity, UITransform } from 'cc';
+import { TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER } from '../config';
 import { NodePoolManager } from '../core/NodePoolManager';
 import { CourseIndex, type CourseLayout, type HazardEntity } from '../vendor/game-core/index';
+import { getProceduralAtlas } from './ProceduralAtlas';
 
 /**
  * Renders Hazards, Boost Pads, Stars, and the Finish Arch using CourseIndex
- * O(log N) viewport culling and NodePoolManager pooling (zero per-frame node churn).
+ * O(log N) viewport culling, NodePoolManager pooling, and shared ProceduralAtlas
+ * sprites (batches directly with BackgroundLayer into 1 Draw Call, zero per-frame GC).
  */
 export class CourseRenderer {
   private readonly root: Node;
@@ -21,56 +23,32 @@ export class CourseRenderer {
   private readonly activeStars = new Map<number, Node>();
   private readonly collectedStarIds = new Set<number>();
 
+  // Pre-allocated scratch sets reused every frame to prevent GC churn.
+  private readonly padIdsScratch = new Set<number>();
+  private readonly groundIdsScratch = new Set<number>();
+  private readonly laserIdsScratch = new Set<number>();
+  private readonly starIdsScratch = new Set<number>();
+
   private courseIndex: CourseIndex | null = null;
   private elapsedSec = 0;
 
   public constructor(parent: Node) {
     this.root = new Node('CourseLayer');
+    this.root.layer = parent.layer;
     parent.addChild(this.root);
 
+    const atlas = getProceduralAtlas();
+
     this.hazardPool = new NodePoolManager({
-      factory: () => {
-        const node = new Node('GroundBarrier');
-        const g = node.addComponent(Graphics);
-        g.fillColor = hexColor(PALETTE.hazardGround);
-        g.strokeColor = hexColor('#FFFFFF');
-        g.lineWidth = 4;
-        g.roundRect(-24, 0, 48, 92, 14);
-        g.fill();
-        g.stroke();
-
-        g.fillColor = hexColor(PALETTE.hazardStripe);
-        g.roundRect(-16, 18, 32, 12, 4);
-        g.fill();
-        g.roundRect(-16, 46, 32, 12, 4);
-        g.fill();
-
-        // Cute glowing beacon cap on top
-        g.fillColor = hexColor('#FEF08A');
-        g.circle(0, 82, 8);
-        g.fill();
-        return node;
-      },
+      factory: () => this.createAtlasSprite('GroundBarrier', atlas.hazardGround, 56, 98, 0.5, 0),
       initialSize: 12,
       maxSize: 28,
     });
 
     this.laserPool = new NodePoolManager({
       factory: () => {
-        const node = new Node('AerialLaser');
+        const node = this.createAtlasSprite('AerialLaser', atlas.aerialLaser, 48, 112, 0.5, 0);
         node.addComponent(UIOpacity);
-        const g = node.addComponent(Graphics);
-        g.fillColor = hexColor(PALETTE.laserGlow, 215);
-        g.roundRect(-14, 16, 28, 76, 8);
-        g.fill();
-        g.fillColor = hexColor(PALETTE.laserCore);
-        g.roundRect(-6, 18, 12, 72, 4);
-        g.fill();
-        g.fillColor = hexColor(PALETTE.laserCap);
-        g.roundRect(-20, 0, 40, 18, 8);
-        g.fill();
-        g.roundRect(-20, 90, 40, 18, 8);
-        g.fill();
         return node;
       },
       initialSize: 10,
@@ -78,61 +56,18 @@ export class CourseRenderer {
     });
 
     this.boostPool = new NodePoolManager({
-      factory: () => {
-        const node = new Node('BoostPad');
-        const g = node.addComponent(Graphics);
-        g.fillColor = hexColor(PALETTE.boostPad);
-        g.roundRect(-72, -6, 144, 16, 8);
-        g.fill();
-        g.strokeColor = hexColor(PALETTE.boostChevron);
-        g.lineWidth = 4;
-        for (let k = -1; k <= 1; k += 1) {
-          const cx = k * 34;
-          g.moveTo(cx - 10, -2);
-          g.lineTo(cx + 4, 2);
-          g.lineTo(cx - 10, 6);
-          g.stroke();
-        }
-        return node;
-      },
+      factory: () => this.createAtlasSprite('BoostPad', atlas.boostPad, 150, 22, 0.5, 0.5),
       initialSize: 6,
       maxSize: 16,
     });
 
     this.starPool = new NodePoolManager({
-      factory: () => {
-        const node = new Node('Star');
-        const g = node.addComponent(Graphics);
-        g.fillColor = hexColor(PALETTE.starGold, 70);
-        g.circle(0, 0, 26);
-        g.fill();
-
-        g.fillColor = hexColor(PALETTE.starGold);
-        g.strokeColor = hexColor(PALETTE.starRim);
-        g.lineWidth = 3;
-        const outerR = 19;
-        const innerR = 9;
-        for (let i = 0; i < 10; i += 1) {
-          const r = i % 2 === 0 ? outerR : innerR;
-          const a = (i * Math.PI) / 5 + Math.PI / 2;
-          const px = Math.cos(a) * r;
-          const py = Math.sin(a) * r;
-          if (i === 0) {
-            g.moveTo(px, py);
-          } else {
-            g.lineTo(px, py);
-          }
-        }
-        g.close();
-        g.fill();
-        g.stroke();
-        return node;
-      },
+      factory: () => this.createAtlasSprite('Star', atlas.star, 60, 60, 0.5, 0.5),
       initialSize: 28,
       maxSize: 64,
     });
 
-    this.finishArch = this.buildFinishArch();
+    this.finishArch = this.createAtlasSprite('FinishArch', atlas.finishArch, 128, 348, 0.5, 0);
     this.finishArch.active = false;
     this.root.addChild(this.finishArch);
   }
@@ -164,37 +99,45 @@ export class CourseRenderer {
 
     // 1. Boost pads
     const visiblePads = this.courseIndex.queryBoostPads(minX, maxX);
-    const padIds = new Set<number>();
-    for (const pad of visiblePads) {
-      padIds.add(pad.id);
+    this.padIdsScratch.clear();
+    for (let i = 0; i < visiblePads.length; i += 1) {
+      const pad = visiblePads[i];
+      if (pad === undefined) {
+        continue;
+      }
+      this.padIdsScratch.add(pad.id);
       let node = this.activeBoosts.get(pad.id);
       if (node === undefined) {
         node = this.boostPool.acquire(this.root);
         this.activeBoosts.set(pad.id, node);
       }
       const screenX = (pad.x + pad.width * 0.5 - cameraX) * WORLD_PX_PER_METER;
-      node.setPosition(screenX, TRACK_GROUND_OFFSET_Y, 0);
+      node.setPosition(screenX, TRACK_GROUND_OFFSET_Y + 2, 0);
     }
-    this.releaseMissing(this.activeBoosts, padIds, this.boostPool);
+    this.releaseMissing(this.activeBoosts, this.padIdsScratch, this.boostPool);
 
     // 2. Hazards (ground barriers & aerial lasers)
     const visibleHazards = this.courseIndex.queryHazards(minX, maxX);
-    const groundIds = new Set<number>();
-    const laserIds = new Set<number>();
-    for (const hazard of visibleHazards) {
-      this.placeHazard(hazard, cameraX, groundIds, laserIds);
+    this.groundIdsScratch.clear();
+    this.laserIdsScratch.clear();
+    for (let i = 0; i < visibleHazards.length; i += 1) {
+      const hazard = visibleHazards[i];
+      if (hazard !== undefined) {
+        this.placeHazard(hazard, cameraX);
+      }
     }
-    this.releaseMissing(this.activeHazards, groundIds, this.hazardPool);
-    this.releaseMissing(this.activeLasers, laserIds, this.laserPool);
+    this.releaseMissing(this.activeHazards, this.groundIdsScratch, this.hazardPool);
+    this.releaseMissing(this.activeLasers, this.laserIdsScratch, this.laserPool);
 
     // 3. Stars
     const visibleStars = this.courseIndex.queryStars(minX, maxX);
-    const starIds = new Set<number>();
-    for (const star of visibleStars) {
-      if (this.collectedStarIds.has(star.id)) {
+    this.starIdsScratch.clear();
+    for (let i = 0; i < visibleStars.length; i += 1) {
+      const star = visibleStars[i];
+      if (star === undefined || this.collectedStarIds.has(star.id)) {
         continue;
       }
-      starIds.add(star.id);
+      this.starIdsScratch.add(star.id);
       let node = this.activeStars.get(star.id);
       if (node === undefined) {
         node = this.starPool.acquire(this.root);
@@ -206,7 +149,7 @@ export class CourseRenderer {
       node.setPosition(sx, sy, 0);
       node.setRotationFromEuler(0, 0, Math.sin(this.elapsedSec * 2 + star.id) * 14);
     }
-    this.releaseMissing(this.activeStars, starIds, this.starPool);
+    this.releaseMissing(this.activeStars, this.starIdsScratch, this.starPool);
 
     // 4. Finish arch
     const finishScreenX = (this.courseIndex.layout.lengthM - cameraX) * WORLD_PX_PER_METER;
@@ -226,17 +169,31 @@ export class CourseRenderer {
     this.finishArch.active = false;
   }
 
-  private placeHazard(
-    hazard: HazardEntity,
-    cameraX: number,
-    groundIds: Set<number>,
-    laserIds: Set<number>,
-  ): void {
+  private createAtlasSprite(
+    name: string,
+    frame: SpriteFrame,
+    w: number,
+    h: number,
+    anchorX: number,
+    anchorY: number,
+  ): Node {
+    const node = new Node(name);
+    node.layer = this.root.layer;
+    const ui = node.addComponent(UITransform);
+    ui.setContentSize(w, h);
+    ui.setAnchorPoint(anchorX, anchorY);
+    const sprite = node.addComponent(Sprite);
+    sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    sprite.spriteFrame = frame;
+    return node;
+  }
+
+  private placeHazard(hazard: HazardEntity, cameraX: number): void {
     const sx = (hazard.x + hazard.width * 0.5 - cameraX) * WORLD_PX_PER_METER;
     const sy = TRACK_GROUND_OFFSET_Y + hazard.y * WORLD_PX_PER_METER;
 
     if (hazard.kind === 'groundBarrier') {
-      groundIds.add(hazard.id);
+      this.groundIdsScratch.add(hazard.id);
       let node = this.activeHazards.get(hazard.id);
       if (node === undefined) {
         node = this.hazardPool.acquire(this.root);
@@ -247,7 +204,7 @@ export class CourseRenderer {
       return;
     }
 
-    laserIds.add(hazard.id);
+    this.laserIdsScratch.add(hazard.id);
     let node = this.activeLasers.get(hazard.id);
     if (node === undefined) {
       node = this.laserPool.acquire(this.root);
@@ -272,23 +229,5 @@ export class CourseRenderer {
         active.delete(id);
       }
     }
-  }
-
-  private buildFinishArch(): Node {
-    const arch = new Node('FinishArch');
-    const g = arch.addComponent(Graphics);
-    // Posts
-    g.fillColor = hexColor('#FFFFFF');
-    g.rect(-12, 0, 24, 340);
-    g.fill();
-    // Checkered banner
-    for (let r = 0; r < 2; r += 1) {
-      for (let c = 0; c < 6; c += 1) {
-        g.fillColor = hexColor((r + c) % 2 === 0 ? PALETTE.inkDark : '#FFFFFF');
-        g.rect(-60 + c * 20, 300 + r * 20, 20, 20);
-        g.fill();
-      }
-    }
-    return arch;
   }
 }

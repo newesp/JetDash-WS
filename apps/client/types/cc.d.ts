@@ -80,11 +80,14 @@ declare module 'cc' {
 
   export class Asset {}
 
-  export class ImageAsset extends Asset {}
+  export class ImageAsset extends Asset {
+    public constructor(nativeAsset?: HTMLCanvasElement | HTMLImageElement);
+  }
 
   export class Texture2D extends Asset {
     public readonly width: number;
     public readonly height: number;
+    public image: ImageAsset | null;
   }
 
   export class SpriteFrame extends Asset {

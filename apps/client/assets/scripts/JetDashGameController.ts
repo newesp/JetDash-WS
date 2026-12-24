@@ -71,6 +71,8 @@ export class JetDashGameController {
   private localFlags = 0;
   private starCombo = 0;
   private starComboTimer = 0;
+  private readonly renderStatesScratch: RacerRenderState[] = [];
+  private readonly progressListScratch: HudRacerProgress[] = [];
 
   public constructor(layers: SceneLayers) {
     this.touchStage = layers.touchStage;
@@ -159,9 +161,11 @@ export class JetDashGameController {
 
     const renderAlpha = this.inputAccum / FIXED_DT;
     const sampled = this.interpolator.sample(Date.now());
-    const renderStates: RacerRenderState[] = [];
-    const progressList: HudRacerProgress[] = [];
+    this.renderStatesScratch.length = 0;
+    this.progressListScratch.length = 0;
     let localRenderEnergy = 1;
+    let localRenderX = 0;
+    let localRenderState: RacerRenderState | null = null;
 
     for (const [racerId, profile] of this.racerProfiles) {
       const isLocal = racerId === this.localRacerId;
@@ -169,8 +173,9 @@ export class JetDashGameController {
       if (isLocal && this.predictor !== null) {
         const pose = this.predictor.sampleRenderPose(renderAlpha, safeDt);
         localRenderEnergy = pose.energy;
+        localRenderX = pose.x;
         this.cameraX = pose.x - CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
-        renderStates.push({
+        localRenderState = {
           racerId,
           characterId: profile.characterId,
           nickname: profile.nickname,
@@ -180,15 +185,15 @@ export class JetDashGameController {
           vx: pose.vx,
           vy: pose.vy,
           flags: (pose.jetting ? RacerFlag.JETTING : 0) | this.localFlags,
-        });
-        progressList.push({
+        };
+        this.progressListScratch.push({
           racerId,
           characterId: profile.characterId,
           progress: pose.x / this.courseLengthM,
           isLocal: true,
         });
       } else if (remote !== undefined) {
-        renderStates.push({
+        this.renderStatesScratch.push({
           racerId,
           characterId: profile.characterId,
           nickname: profile.nickname,
@@ -199,7 +204,7 @@ export class JetDashGameController {
           vy: remote.vy,
           flags: remote.flags,
         });
-        progressList.push({
+        this.progressListScratch.push({
           racerId,
           characterId: profile.characterId,
           progress: remote.x / this.courseLengthM,
@@ -208,22 +213,30 @@ export class JetDashGameController {
       }
     }
 
-    // Draw remote racers first, local racer on top.
-    renderStates.sort((a, b) => (a.isLocal ? 1 : b.isLocal ? -1 : 0));
+    // Push local racer last so it renders on top without needing Array.sort().
+    if (localRenderState !== null) {
+      this.renderStatesScratch.push(localRenderState);
+    }
 
     this.background.update(this.cameraX);
     this.course.update(this.cameraX, safeDt);
-    this.racerView.updateRacers(renderStates, this.cameraX, safeDt);
+    this.racerView.updateRacers(this.renderStatesScratch, this.cameraX, safeDt);
 
-    const sortedByProgress = [...renderStates].sort((a, b) => b.x - a.x);
-    const rank = Math.max(1, sortedByProgress.findIndex((r) => r.isLocal) + 1);
+    // O(N) rank computation (zero array clone/sort allocations per frame).
+    let rank = 1;
+    for (let i = 0; i < this.renderStatesScratch.length; i += 1) {
+      const r = this.renderStatesScratch[i];
+      if (r !== undefined && !r.isLocal && r.x > localRenderX) {
+        rank += 1;
+      }
+    }
     this.hudView.update(
       safeDt,
       rank,
       this.localStars,
       localRenderEnergy,
       this.network.currentRttMs,
-      progressList,
+      this.progressListScratch,
     );
   }
 
@@ -250,12 +263,13 @@ export class JetDashGameController {
     this.background.update(this.cameraX);
     this.course.update(this.cameraX, dt);
 
-    const stagingStates: RacerRenderState[] = [];
-    const progressList: HudRacerProgress[] = [];
+    this.renderStatesScratch.length = 0;
+    this.progressListScratch.length = 0;
+    let localStaging: RacerRenderState | null = null;
     let idx = 0;
     for (const [racerId, profile] of this.racerProfiles) {
       const isLocal = racerId === this.localRacerId;
-      stagingStates.push({
+      const state: RacerRenderState = {
         racerId,
         characterId: profile.characterId,
         nickname: profile.nickname,
@@ -265,8 +279,13 @@ export class JetDashGameController {
         vx: 0,
         vy: 0,
         flags: 0,
-      });
-      progressList.push({
+      };
+      if (isLocal) {
+        localStaging = state;
+      } else {
+        this.renderStatesScratch.push(state);
+      }
+      this.progressListScratch.push({
         racerId,
         characterId: profile.characterId,
         progress: 0,
@@ -274,9 +293,11 @@ export class JetDashGameController {
       });
       idx += 1;
     }
-    stagingStates.sort((a, b) => (a.isLocal ? 1 : b.isLocal ? -1 : 0));
-    this.racerView.updateRacers(stagingStates, this.cameraX, dt);
-    this.hudView.update(dt, 1, 0, 1, this.network.currentRttMs, progressList);
+    if (localStaging !== null) {
+      this.renderStatesScratch.push(localStaging);
+    }
+    this.racerView.updateRacers(this.renderStatesScratch, this.cameraX, dt);
+    this.hudView.update(dt, 1, 0, 1, this.network.currentRttMs, this.progressListScratch);
   }
 
   private async bootstrapAsync(): Promise<void> {

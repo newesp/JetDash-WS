@@ -31,6 +31,98 @@
         ".json"
       ],
       "subMetas": {}
+    },
+    "f9941": {
+      "importer": "sprite-frame",
+      "uuid": "38170885-5904-45af-a4f8-8fcd4c6e5cf2@f9941",
+      "displayName": "sparky-cat-fly",
+      "id": "f9941",
+      "name": "spriteFrame",
+      "userData": {
+        "trimType": "auto",
+        "trimThreshold": 1,
+        "rotated": false,
+        "offsetX": -0.5,
+        "offsetY": -1,
+        "trimX": 10,
+        "trimY": 10,
+        "width": 171,
+        "height": 174,
+        "rawWidth": 192,
+        "rawHeight": 192,
+        "borderTop": 0,
+        "borderBottom": 0,
+        "borderLeft": 0,
+        "borderRight": 0,
+        "packable": true,
+        "pixelsToUnit": 100,
+        "pivotX": 0.5,
+        "pivotY": 0.5,
+        "meshType": 0,
+        "vertices": {
+          "rawPosition": [
+            -85.5,
+            -87,
+            0,
+            85.5,
+            -87,
+            0,
+            -85.5,
+            87,
+            0,
+            85.5,
+            87,
+            0
+          ],
+          "indexes": [
+            0,
+            1,
+            2,
+            2,
+            1,
+            3
+          ],
+          "uv": [
+            10,
+            182,
+            181,
+            182,
+            10,
+            8,
+            181,
+            8
+          ],
+          "nuv": [
+            0.052083333333333336,
+            0.041666666666666664,
+            0.9427083333333334,
+            0.041666666666666664,
+            0.052083333333333336,
+            0.9479166666666666,
+            0.9427083333333334,
+            0.9479166666666666
+          ],
+          "minPos": [
+            -85.5,
+            -87,
+            0
+          ],
+          "maxPos": [
+            85.5,
+            87,
+            0
+          ]
+        },
+        "isUuid": true,
+        "imageUuidOrDatabaseUri": "38170885-5904-45af-a4f8-8fcd4c6e5cf2@6c48a",
+        "atlasUuid": ""
+      },
+      "ver": "1.0.12",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
     }
   },
   "userData": {
