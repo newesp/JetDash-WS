@@ -23,6 +23,7 @@ import {
   CourseIndex,
   DEFAULT_COURSE_LENGTH_M,
   FIXED_DT,
+  START_INVULNERABLE_DURATION_SEC,
   SnapshotInterpolator,
   generateCourse,
   type RacerState,
@@ -268,22 +269,24 @@ export class JetDashGameController {
         this.progressListScratch.push(
           this.acquireProgress(racerId, profile.characterId, pose.x / this.courseLengthM, true),
         );
-      } else if (remote !== undefined) {
+      } else {
+        const remoteX = remote?.x ?? 0;
+        const remoteY = remote?.y ?? 0;
         this.renderStatesScratch.push(
           this.acquireRenderState(
             racerId,
             profile.characterId,
             profile.nickname,
             false,
-            remote.x,
-            remote.y,
-            remote.vx,
-            remote.vy,
-            remote.flags,
+            remoteX,
+            remoteY,
+            remote?.vx ?? 0,
+            remote?.vy ?? 0,
+            remote?.flags ?? 0,
           ),
         );
         this.progressListScratch.push(
-          this.acquireProgress(racerId, profile.characterId, remote.x / this.courseLengthM, false),
+          this.acquireProgress(racerId, profile.characterId, remoteX / this.courseLengthM, false),
         );
       }
     }
@@ -391,15 +394,19 @@ export class JetDashGameController {
     this.renderStatesScratch.length = 0;
     this.progressListScratch.length = 0;
     let localStaging: RacerRenderState | null = null;
-    let idx = 0;
+    let remoteIdx = 0;
     for (const [racerId, profile] of this.racerProfiles) {
       const isLocal = racerId === this.localRacerId;
+      const stagingX = isLocal ? 0 : -0.7 - remoteIdx * 0.55;
+      if (!isLocal) {
+        remoteIdx += 1;
+      }
       const state = this.acquireRenderState(
         racerId,
         profile.characterId,
         profile.nickname,
         isLocal,
-        isLocal ? 0 : -1.2 - idx * 0.45,
+        stagingX,
         0,
         0,
         0,
@@ -411,7 +418,6 @@ export class JetDashGameController {
         this.renderStatesScratch.push(state);
       }
       this.progressListScratch.push(this.acquireProgress(racerId, profile.characterId, 0, isLocal));
-      idx += 1;
     }
     if (localStaging !== null) {
       this.renderStatesScratch.push(localStaging);
@@ -708,7 +714,7 @@ export class JetDashGameController {
       boostTimer: 0,
       stunTimer: 0,
       knockbackTimer: 0,
-      invulnTimer: 0,
+      invulnTimer: START_INVULNERABLE_DURATION_SEC,
       stompSlowTimer: 0,
       finished: false,
       finishTimeMs: 0,

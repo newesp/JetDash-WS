@@ -156,7 +156,7 @@ export class GameRoom {
     return (
       !this.destroyed &&
       (this.phase === MatchPhase.WAITING || this.phase === MatchPhase.COUNTDOWN) &&
-      this.participants.size < this.config.maxRacers
+      this.humanCount < this.config.maxRacers
     );
   }
 
@@ -173,6 +173,9 @@ export class GameRoom {
   }
 
   public addPlayer(sink: ClientSink, nickname: string, characterId: CharacterId): JoinOutcome {
+    if (this.participants.size >= this.config.maxRacers) {
+      this.evictOneBot(characterId);
+    }
     const racerId = this.nextRacerId;
     this.nextRacerId += 1;
     const reconnectToken = randomBytes(12).toString('hex');
@@ -222,7 +225,7 @@ export class GameRoom {
     if (
       !this.isPrivate &&
       this.phase === MatchPhase.COUNTDOWN &&
-      this.participants.size >= this.config.maxRacers
+      this.humanCount >= this.config.maxRacers
     ) {
       this.startMatch();
     }
@@ -336,8 +339,12 @@ export class GameRoom {
       }
       if (this.connectedHumanCount === 0) {
         this.clearCountdown();
+        this.clearBots();
         this.phase = MatchPhase.WAITING;
       } else {
+        if (this.phase === MatchPhase.COUNTDOWN) {
+          this.backfillBots();
+        }
         this.broadcastRoomState();
       }
     }
@@ -439,6 +446,7 @@ export class GameRoom {
 
   private startCountdown(): void {
     this.clearCountdown();
+    this.backfillBots();
     this.phase = MatchPhase.COUNTDOWN;
     this.countdownEndsAtMs = Date.now() + this.config.countdownMs;
     this.broadcastRoomState();
@@ -589,6 +597,31 @@ export class GameRoom {
       elapsedMs: sim.elapsedMs,
       winner: entries[0]?.nickname,
     });
+  }
+
+  private evictOneBot(preferredCharacterId: CharacterId): void {
+    let fallbackBotId: number | undefined;
+    for (const [id, participant] of this.participants) {
+      if (!participant.isBot) {
+        continue;
+      }
+      if (participant.characterId === preferredCharacterId) {
+        this.participants.delete(id);
+        return;
+      }
+      fallbackBotId = id;
+    }
+    if (fallbackBotId !== undefined) {
+      this.participants.delete(fallbackBotId);
+    }
+  }
+
+  private clearBots(): void {
+    for (const [id, participant] of this.participants) {
+      if (participant.isBot) {
+        this.participants.delete(id);
+      }
+    }
   }
 
   private backfillBots(): void {

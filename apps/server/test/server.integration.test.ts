@@ -159,6 +159,12 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       const welcome1 = await c1.waitFor((m) => m.kind === 'welcome');
       expect(welcome1.reconnected).toBe(false);
 
+      // All 6 racers (1 human + 5 bots) line up immediately during COUNTDOWN.
+      const countdownState = await c1.waitFor(
+        (m): m is RoomStateMessage => m.kind === 'roomState' && m.phase === MatchPhase.COUNTDOWN,
+      );
+      expect(countdownState.racers).toHaveLength(6);
+
       c2.send({ kind: 'joinRoom', nickname: '布丁仔', characterId: 3, reconnectToken: '' });
       const welcome2 = await c2.waitFor((m) => m.kind === 'welcome');
       expect(welcome2.roomId).toBe(welcome1.roomId);

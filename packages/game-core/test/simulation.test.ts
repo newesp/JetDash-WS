@@ -13,6 +13,7 @@ import {
   RACER_HALF_W,
   RACER_HEIGHT,
   RANK_BONUSES,
+  START_INVULNERABLE_DURATION_SEC,
   STAR_SCORE_VALUE,
   SnapshotInterpolator,
   TAKEOFF_IMPULSE_VY,
@@ -234,7 +235,7 @@ describe('MatchSimulation & networking helpers', () => {
     expect(r1.stars + r2.stars).toBe(1);
   });
 
-  it('triggers Stomp bounce on attacker and slows victim', () => {
+  it('protects racers from stomp during the first 3 seconds, then triggers stomp afterward', () => {
     const sim = new MatchSimulation({ courseSeed: 42, courseLengthM: 3000, racers: twoRacers });
     const [attacker, victim] = sim.racers;
     expect(attacker).toBeDefined();
@@ -243,6 +244,22 @@ describe('MatchSimulation & networking helpers', () => {
       return;
     }
 
+    expect(victim.invulnTimer).toBe(START_INVULNERABLE_DURATION_SEC);
+
+    // During opening 3s invulnerability, overlapping racers do NOT stomp each other.
+    victim.x = 20;
+    victim.y = 0;
+    victim.vy = 0;
+    attacker.x = 20;
+    attacker.y = RACER_HEIGHT * 0.9;
+    attacker.vy = -4;
+
+    const earlyEvents = sim.step(new Map());
+    expect(earlyEvents.some((e) => e.kind === 'stomp')).toBe(false);
+    expect(victim.stompSlowTimer).toBe(0);
+
+    // After the 3s spawn protection expires, stomp triggers normally.
+    victim.invulnTimer = 0;
     victim.x = 20;
     victim.y = 0;
     victim.vy = 0;
