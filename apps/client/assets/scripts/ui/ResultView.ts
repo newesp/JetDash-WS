@@ -9,7 +9,7 @@ import {
   UITransform,
   view,
 } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor, isTouchDevice } from '../config';
 import {
   NO_HIT_BONUS,
   RANK_BONUSES,
@@ -76,11 +76,11 @@ export class ResultView {
     this.headlineLabel = this.createLabel(
       card,
       '賽事結算！',
-      28,
+      30,
       PALETTE.accentPink,
       true,
-      420,
-      44,
+      430,
+      46,
     );
     this.headlineLabel.node.setPosition(-36, 206, 0);
 
@@ -110,11 +110,11 @@ export class ResultView {
       const rankNum = this.createLabel(col, def.rankText, 28, PALETTE.inkDark, true, 80, 36);
       rankNum.node.setPosition(0, def.h - 26, 0);
 
-      const scoreLabel = this.createLabel(col, '0', 14, PALETTE.inkDark, true, 110, 24);
+      const scoreLabel = this.createLabel(col, '0', 16, PALETTE.inkDark, true, 120, 26);
       scoreLabel.node.setPosition(0, 22, 0);
       this.podiumScores.push(scoreLabel);
 
-      const nameLabel = this.createLabel(col, '-', 14, PALETTE.inkDark, true, 130, 24);
+      const nameLabel = this.createLabel(col, '-', 16, PALETTE.inkDark, true, 140, 26);
       nameLabel.node.setPosition(0, def.h + 18, 0);
       this.podiumNames.push(nameLabel);
 
@@ -136,9 +136,9 @@ export class ResultView {
     sg.fillColor = hexColor('#FFFBEB');
     sg.roundRect(-270, -34, 540, 68, 18);
     sg.fill();
-    this.summaryLabel = this.createLabel(summaryBox, '', 16, PALETTE.inkDark, true, 520, 26);
-    this.summaryLabel.node.setPosition(0, 13, 0);
-    this.breakdownLabel = this.createLabel(summaryBox, '', 13, PALETTE.inkMuted, false, 520, 24);
+    this.summaryLabel = this.createLabel(summaryBox, '', 19, PALETTE.inkDark, true, 524, 28);
+    this.summaryLabel.node.setPosition(0, 14, 0);
+    this.breakdownLabel = this.createLabel(summaryBox, '', 16, PALETTE.inkMuted, false, 524, 26);
     this.breakdownLabel.node.setPosition(0, -14, 0);
     card.addChild(summaryBox);
 
@@ -251,9 +251,10 @@ export class ResultView {
     this.dimGraphics.rect(-dimW * 0.5, -dimH * 0.5, dimW, dimH);
     this.dimGraphics.fill();
 
+    const maxScale = isTouchDevice() ? 1.32 : 1;
     const fitScale = Math.max(
       0.72,
-      Math.min(1, (visible.height - 32) / 514, (visible.width - 32) / 620),
+      Math.min(maxScale, (visible.height - 24) / 514, (visible.width - 24) / 620),
     );
     this.cardNode.setScale(fitScale, fitScale, 1);
   }
@@ -282,7 +283,7 @@ export class ResultView {
     g.fillColor = hexColor(colorHex);
     g.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.5);
     g.fill();
-    this.createLabel(node, label, 18, '#FFFFFF', true, w - 16, h - 8);
+    this.createLabel(node, label, 20, '#FFFFFF', true, w - 16, h - 8);
     const btn = node.addComponent(Button);
     btn.transition = Button.Transition.SCALE;
     btn.zoomScale = 0.95;

@@ -212,6 +212,25 @@ export function isFullscreenActive(): boolean {
   return (doc?.fullscreenElement ?? doc?.webkitFullscreenElement ?? null) !== null;
 }
 
+interface ScreenOrientationLike {
+  readonly lock?: (orientation: string) => Promise<void>;
+}
+
+export function tryLockLandscapeOrientation(): void {
+  const g = globalThis as {
+    readonly screen?: { readonly orientation?: ScreenOrientationLike };
+  };
+  const lockFn = g.screen?.orientation?.lock;
+  if (lockFn === undefined) {
+    return;
+  }
+  try {
+    void lockFn.call(g.screen?.orientation, 'landscape').catch(() => undefined);
+  } catch {
+    // Ignore browsers that only allow orientation lock inside fullscreen or installed PWAs.
+  }
+}
+
 export function toggleFullscreen(): void {
   const doc = getFullscreenDocument();
   if (doc === undefined) {
@@ -228,9 +247,15 @@ export function toggleFullscreen(): void {
     }
     const el = doc.documentElement;
     if (el?.requestFullscreen !== undefined) {
-      void el.requestFullscreen().catch(() => undefined);
-    } else {
-      void el?.webkitRequestFullscreen?.();
+      void el
+        .requestFullscreen()
+        .then(() => {
+          tryLockLandscapeOrientation();
+        })
+        .catch(() => undefined);
+    } else if (el?.webkitRequestFullscreen !== undefined) {
+      void el.webkitRequestFullscreen();
+      tryLockLandscapeOrientation();
     }
   } catch {
     // Ignore browser gesture or WebView fullscreen restrictions.

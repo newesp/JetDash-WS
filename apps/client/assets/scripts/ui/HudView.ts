@@ -4,6 +4,7 @@ import {
   DESIGN_WIDTH,
   PALETTE,
   hexColor,
+  isFullscreenActive,
   isFullscreenSupported,
   isTouchDevice,
   toggleFullscreen,
@@ -61,12 +62,21 @@ export class HudView {
   private readonly rankLabel: Label;
   private readonly starLabel: Label;
   private readonly rttLabel: Label;
+  private readonly fullscreenLabel: Label | null;
   private readonly muteLabel: Label;
 
   private readonly progressDots: ProgressDotSlot[] = [];
   private readonly bannerBg: Node;
   private readonly bannerLabel: Label;
   private readonly barWidth = 340;
+  private readonly touchMode: boolean;
+  private readonly rankWidth: number;
+  private readonly starWidth: number;
+  private readonly rttWidth: number;
+  private readonly fullscreenWidth: number;
+  private readonly muteWidth: number;
+  private readonly energyWidth: number;
+  private readonly energyTrackWidth: number;
   private readonly hintWidth: number;
 
   private readonly energyColorNormal: Color = hexColor(PALETTE.accentOrange);
@@ -80,6 +90,7 @@ export class HudView {
   private lastStars = -1;
   private lastCoinBoostProgress = -1;
   private lastRttMs = -1;
+  private lastFullscreenActive = false;
   private lastEnergyLow = false;
   private lastVisW = -1;
   private lastVisH = -1;
@@ -104,14 +115,37 @@ export class HudView {
     this.textLayer.layer = parent.layer;
     this.root.addChild(this.textLayer);
 
+    this.touchMode = isTouchDevice();
+    const pillH = this.touchMode ? 54 : 44;
+    this.rankWidth = this.touchMode ? 164 : 130;
+    this.starWidth = this.touchMode ? 196 : 156;
+    this.rttWidth = this.touchMode ? 112 : 92;
+    this.fullscreenWidth = this.touchMode ? 132 : 112;
+    this.muteWidth = this.touchMode ? 62 : 52;
+    this.energyWidth = this.touchMode ? 296 : 250;
+    this.energyTrackWidth = this.touchMode ? 196 : 172;
+    this.hintWidth = this.touchMode ? 204 : 260;
+
     // Pills & bar backgrounds
-    this.rankBg = this.createPillBg('RankBg', 130, 48, '#FFFFFF', 238);
-    this.progBg = this.createPillBg('ProgressBg', this.barWidth, 20, '#FFFFFF', 225);
+    this.rankBg = this.createPillBg(
+      'RankBg',
+      this.rankWidth,
+      this.touchMode ? 56 : 48,
+      '#FFFFFF',
+      238,
+    );
+    this.progBg = this.createPillBg(
+      'ProgressBg',
+      this.barWidth,
+      this.touchMode ? 24 : 20,
+      '#FFFFFF',
+      225,
+    );
 
     this.progressFillNode = new Node('ProgressFill');
     this.progressFillNode.layer = parent.layer;
     const pfUi = this.progressFillNode.addComponent(UITransform);
-    pfUi.setContentSize(this.barWidth - 8, 12);
+    pfUi.setContentSize(this.barWidth - 8, this.touchMode ? 16 : 12);
     pfUi.setAnchorPoint(0, 0.5);
     const pfSprite = this.progressFillNode.addComponent(Sprite);
     pfSprite.sizeMode = Sprite.SizeMode.CUSTOM;
@@ -148,19 +182,26 @@ export class HudView {
       });
     }
 
-    this.starBg = this.createPillBg('StarBg', 156, 44, '#FFFFFF', 238);
-    this.rttBg = this.createPillBg('RttBg', 92, 44, '#FFFFFF', 238);
+    this.starBg = this.createPillBg('StarBg', this.starWidth, pillH, '#FFFFFF', 238);
+    this.rttBg = this.createPillBg('RttBg', this.rttWidth, pillH, '#FFFFFF', 238);
     if (isFullscreenSupported()) {
-      this.fullscreenBg = this.createPillBg('FullscreenBg', 48, 44, '#FFFFFF', 238);
+      this.fullscreenBg = this.createPillBg(
+        'FullscreenBg',
+        this.fullscreenWidth,
+        pillH,
+        PALETTE.accentSky,
+        248,
+      );
       const fsBtn = this.fullscreenBg.addComponent(Button);
       fsBtn.transition = Button.Transition.SCALE;
+      fsBtn.zoomScale = 0.94;
       this.fullscreenBg.on(Button.EventType.CLICK, () => {
         toggleFullscreen();
       });
     } else {
       this.fullscreenBg = null;
     }
-    this.muteBg = this.createPillBg('MuteBg', 52, 44, '#FFFFFF', 238);
+    this.muteBg = this.createPillBg('MuteBg', this.muteWidth, pillH, '#FFFFFF', 238);
     const muteBtn = this.muteBg.addComponent(Button);
     muteBtn.transition = Button.Transition.SCALE;
     this.muteBg.on(Button.EventType.CLICK, () => {
@@ -168,13 +209,21 @@ export class HudView {
       this.muteLabel.string = muted ? '🔇' : '🔊';
     });
 
-    this.energyBg = this.createPillBg('EnergyPillBg', 250, 42, '#FFFFFF', 238);
-    this.energyTrack = this.createPillBg('EnergyTrack', 172, 16, '#E2E8F0', 255);
+    const energyBgH = this.touchMode ? 52 : 42;
+    const energyTrackH = this.touchMode ? 20 : 16;
+    this.energyBg = this.createPillBg('EnergyPillBg', this.energyWidth, energyBgH, '#FFFFFF', 238);
+    this.energyTrack = this.createPillBg(
+      'EnergyTrack',
+      this.energyTrackWidth,
+      energyTrackH,
+      '#E2E8F0',
+      255,
+    );
 
     this.energyFillNode = new Node('EnergyFill');
     this.energyFillNode.layer = parent.layer;
     const efUi = this.energyFillNode.addComponent(UITransform);
-    efUi.setContentSize(172, 14);
+    efUi.setContentSize(this.energyTrackWidth, energyTrackH - 2);
     efUi.setAnchorPoint(0, 0.5);
     this.energyFillSprite = this.energyFillNode.addComponent(Sprite);
     this.energyFillSprite.sizeMode = Sprite.SizeMode.CUSTOM;
@@ -182,19 +231,23 @@ export class HudView {
     this.energyFillSprite.color = this.energyColorNormal;
     this.bgLayer.addChild(this.energyFillNode);
 
-    const touchMode = isTouchDevice();
-    this.hintWidth = touchMode ? 160 : 260;
-    this.hintBg = this.createPillBg('HintBg', this.hintWidth, 36, PALETTE.inkDark, 140);
+    this.hintBg = this.createPillBg(
+      'HintBg',
+      this.hintWidth,
+      this.touchMode ? 46 : 36,
+      PALETTE.inkDark,
+      155,
+    );
 
     // Text labels in textLayer (all consecutive)
     const rankObj = this.createLabel(
       this.textLayer,
       '#1 / 6',
-      22,
+      this.touchMode ? 28 : 22,
       PALETTE.accentPink,
       true,
-      120,
-      40,
+      this.rankWidth - 10,
+      48,
     );
     this.rankLabelNode = rankObj.node;
     this.rankLabel = rankObj.label;
@@ -202,49 +255,75 @@ export class HudView {
     const starObj = this.createLabel(
       this.textLayer,
       `★ 0 • ⚡0/${String(COINS_PER_BOOST)}`,
-      15,
+      this.touchMode ? 20 : 15,
       PALETTE.accentAmber,
       true,
-      148,
-      36,
+      this.starWidth - 10,
+      44,
     );
     this.starLabelNode = starObj.node;
     this.starLabel = starObj.label;
 
-    const rttObj = this.createLabel(this.textLayer, '-- ms', 14, PALETTE.accentMint, true, 82, 34);
+    const rttObj = this.createLabel(
+      this.textLayer,
+      '-- ms',
+      this.touchMode ? 18 : 14,
+      PALETTE.accentMint,
+      true,
+      this.rttWidth - 10,
+      42,
+    );
     this.rttLabelNode = rttObj.node;
     this.rttLabel = rttObj.label;
 
     if (this.fullscreenBg !== null) {
-      const fsObj = this.createLabel(this.textLayer, '⛶', 19, PALETTE.inkDark, true, 44, 36);
+      const fsObj = this.createLabel(
+        this.textLayer,
+        '⛶ 全螢幕',
+        this.touchMode ? 20 : 16,
+        '#FFFFFF',
+        true,
+        this.fullscreenWidth - 8,
+        44,
+      );
       this.fullscreenLabelNode = fsObj.node;
+      this.fullscreenLabel = fsObj.label;
     } else {
       this.fullscreenLabelNode = null;
+      this.fullscreenLabel = null;
     }
 
-    const muteObj = this.createLabel(this.textLayer, '🔊', 20, PALETTE.inkDark, false, 48, 36);
+    const muteObj = this.createLabel(
+      this.textLayer,
+      '🔊',
+      this.touchMode ? 26 : 20,
+      PALETTE.inkDark,
+      false,
+      this.muteWidth - 4,
+      44,
+    );
     this.muteLabelNode = muteObj.node;
     this.muteLabel = muteObj.label;
 
     const energyTitleObj = this.createLabel(
       this.textLayer,
       '噴射',
-      14,
+      this.touchMode ? 19 : 14,
       PALETTE.inkDark,
       true,
-      48,
-      28,
+      62,
+      36,
     );
     this.energyTitleNode = energyTitleObj.node;
 
     const hintObj = this.createLabel(
       this.textLayer,
-      touchMode ? '長按畫面噴射' : '空白鍵 / 長按畫面噴射',
-      14,
+      this.touchMode ? '長按畫面噴射' : '空白鍵 / 長按畫面噴射',
+      this.touchMode ? 19 : 14,
       '#FFFFFF',
       true,
       this.hintWidth - 16,
-      28,
+      36,
     );
     this.hintLabelNode = hintObj.node;
 
@@ -252,7 +331,9 @@ export class HudView {
     this.bannerBg = new Node('Banner');
     this.bannerBg.layer = parent.layer;
     this.bannerBg.setPosition(0, 72, 0);
-    this.bannerBg.addComponent(UITransform).setContentSize(280, 80);
+    this.bannerBg
+      .addComponent(UITransform)
+      .setContentSize(this.touchMode ? 340 : 280, this.touchMode ? 94 : 80);
     const bannerSprite = this.bannerBg.addComponent(Sprite);
     bannerSprite.sizeMode = Sprite.SizeMode.CUSTOM;
     bannerSprite.spriteFrame = atlas.pill;
@@ -260,11 +341,11 @@ export class HudView {
     this.bannerLabel = this.createLabel(
       this.bannerBg,
       '',
-      36,
+      this.touchMode ? 44 : 36,
       PALETTE.accentPink,
       true,
-      260,
-      68,
+      this.touchMode ? 320 : 260,
+      78,
     ).label;
     this.bannerBg.active = false;
     this.root.addChild(this.bannerBg);
@@ -332,6 +413,13 @@ export class HudView {
     if (rttMs !== this.lastRttMs) {
       this.lastRttMs = rttMs;
       this.rttLabel.string = rttMs > 0 ? `${String(rttMs)} ms` : '-- ms';
+    }
+    if (this.fullscreenLabel !== null) {
+      const fsActive = isFullscreenActive();
+      if (fsActive !== this.lastFullscreenActive) {
+        this.lastFullscreenActive = fsActive;
+        this.fullscreenLabel.string = fsActive ? '✕ 退出' : '⛶ 全螢幕';
+      }
     }
 
     // Energy bar: pure scaleX update (zero Graphics clear/fill).
@@ -410,18 +498,28 @@ export class HudView {
     const halfW = Math.max(460, visible.width * 0.5);
     const halfH = Math.max(300, visible.height * 0.5);
     const edgePad = Math.min(44, Math.max(12, (visible.width - DESIGN_WIDTH) * 0.06 + 12));
-    const topY = halfH - 40;
-    const bottomY = -halfH + 42;
+    const topY = halfH - (this.touchMode ? 44 : 40);
+    const bottomY = -halfH + (this.touchMode ? 46 : 42);
+    const gap = 10;
 
-    const rankX = -halfW + edgePad + 65;
-    const muteX = halfW - edgePad - 26;
+    const rankX = -halfW + edgePad + this.rankWidth * 0.5;
+    const muteX = halfW - edgePad - this.muteWidth * 0.5;
     const hasFullscreen = this.fullscreenBg !== null && this.fullscreenLabelNode !== null;
-    const fullscreenX = muteX - 58;
-    const rttX = muteX - 78 - (hasFullscreen ? 58 : 0);
-    const starX = rttX - 132;
-    this.progCenterX = (rankX + 75 + (starX - 88)) * 0.5;
+    const fullscreenX = muteX - this.muteWidth * 0.5 - gap - this.fullscreenWidth * 0.5;
+    const rightBeforeRtt = hasFullscreen
+      ? fullscreenX - this.fullscreenWidth * 0.5
+      : muteX - this.muteWidth * 0.5;
+    const rttX = rightBeforeRtt - gap - this.rttWidth * 0.5;
+    const starX = rttX - this.rttWidth * 0.5 - gap - this.starWidth * 0.5;
+
+    const rankRight = rankX + this.rankWidth * 0.5;
+    const starLeft = starX - this.starWidth * 0.5;
+    this.progCenterX = (rankRight + starLeft) * 0.5;
     this.progCenterY = topY;
-    const energyX = -halfW + edgePad + 125;
+
+    const energyX = -halfW + edgePad + this.energyWidth * 0.5;
+    const energyTitleOffset = this.touchMode ? -104 : -88;
+    const energyTrackOffset = this.touchMode ? 30 : 22;
     const hintX = halfW - edgePad - this.hintWidth * 0.5;
 
     this.rankBg.setPosition(rankX, topY, 0);
@@ -445,9 +543,13 @@ export class HudView {
     this.muteLabelNode.setPosition(muteX, topY, 0);
 
     this.energyBg.setPosition(energyX, bottomY, 0);
-    this.energyTitleNode.setPosition(energyX - 88, bottomY, 0);
-    this.energyTrack.setPosition(energyX + 22, bottomY, 0);
-    this.energyFillNode.setPosition(energyX + 22 - 86, bottomY, 0);
+    this.energyTitleNode.setPosition(energyX + energyTitleOffset, bottomY, 0);
+    this.energyTrack.setPosition(energyX + energyTrackOffset, bottomY, 0);
+    this.energyFillNode.setPosition(
+      energyX + energyTrackOffset - this.energyTrackWidth * 0.5,
+      bottomY,
+      0,
+    );
 
     this.hintBg.setPosition(hintX, bottomY, 0);
     this.hintLabelNode.setPosition(hintX, bottomY, 0);

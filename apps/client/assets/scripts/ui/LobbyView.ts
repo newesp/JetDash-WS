@@ -16,6 +16,7 @@ import {
   buildRoomInviteUrl,
   hexColor,
   isFullscreenSupported,
+  isTouchDevice,
   pickRandomNickname,
   toggleFullscreen,
 } from '../config';
@@ -169,16 +170,17 @@ export class LobbyView {
     cg.stroke();
     this.root.addChild(card);
 
-    if (isFullscreenSupported()) {
+    const hasFullscreen = isFullscreenSupported();
+    if (hasFullscreen) {
       const fsNode = new Node('FullscreenBtn');
       fsNode.layer = parent.layer;
-      fsNode.setPosition(274, 240, 0);
-      fsNode.addComponent(UITransform).setContentSize(40, 32);
+      fsNode.setPosition(234, 240, 0);
+      fsNode.addComponent(UITransform).setContentSize(136, 42);
       const fsBg = fsNode.addComponent(Graphics);
-      fsBg.fillColor = hexColor('#E0F2FE');
-      fsBg.roundRect(-20, -16, 40, 32, 14);
+      fsBg.fillColor = hexColor(PALETTE.accentSky);
+      fsBg.roundRect(-68, -21, 136, 42, 21);
       fsBg.fill();
-      this.createLabel(fsNode, '⛶', 18, PALETTE.inkDark, true, 36, 28);
+      this.createLabel(fsNode, '⛶ 全螢幕', 18, '#FFFFFF', true, 128, 34);
       const fsBtn = fsNode.addComponent(Button);
       fsBtn.transition = Button.Transition.SCALE;
       fsBtn.zoomScale = 0.94;
@@ -191,16 +193,16 @@ export class LobbyView {
     // Status pill (shared across Lobby & Waiting Room)
     const statusNode = new Node('StatusPill');
     statusNode.layer = parent.layer;
-    statusNode.setPosition(0, 240, 0);
+    statusNode.setPosition(hasFullscreen ? -68 : 0, 240, 0);
     this.statusBg = statusNode.addComponent(Graphics);
     this.statusLabel = this.createLabel(
       statusNode,
       '連線伺服器中...',
-      14,
+      16,
       PALETTE.inkDark,
       true,
       360,
-      30,
+      32,
     );
     card.addChild(statusNode);
 
@@ -224,11 +226,11 @@ export class LobbyView {
       this.invitedRoomCode.length > 0
         ? `🎉 受邀加入好友房間：${this.invitedRoomCode}（選好角色立刻進房）`
         : '單鍵噴射多人競速 • 實心水管可踩頂 • 集滿 10 金幣衝刺',
-      14,
+      16,
       this.invitedRoomCode.length > 0 ? PALETTE.accentMint : PALETTE.inkMuted,
       this.invitedRoomCode.length > 0,
-      560,
-      24,
+      580,
+      26,
     );
     this.lobbyBody.addChild(subtitleNode);
 
@@ -262,11 +264,11 @@ export class LobbyView {
       this.createLabel(
         nameNode,
         meta.displayName.split(' ')[1] ?? meta.displayName,
-        12,
+        15,
         PALETTE.inkDark,
         true,
-        84,
-        20,
+        88,
+        22,
       );
       slotNode.addChild(nameNode);
 
@@ -297,23 +299,23 @@ export class LobbyView {
     this.nicknameLabel = this.createLabel(
       nickTextNode,
       `暱稱：${this.nickname}`,
-      15,
+      18,
       PALETTE.inkDark,
       true,
-      360,
-      30,
+      370,
+      32,
     );
     nameRow.addChild(nickTextNode);
 
     const diceNode = new Node('ShuffleBtn');
     diceNode.layer = parent.layer;
     diceNode.setPosition(204, 0, 0);
-    diceNode.addComponent(UITransform).setContentSize(84, 30);
+    diceNode.addComponent(UITransform).setContentSize(88, 32);
     const diceBg = diceNode.addComponent(Graphics);
     diceBg.fillColor = hexColor(PALETTE.accentSky);
-    diceBg.roundRect(-42, -15, 84, 30, 15);
+    diceBg.roundRect(-44, -16, 88, 32, 16);
     diceBg.fill();
-    this.createLabel(diceNode, '換暱稱', 13, '#FFFFFF', true, 78, 24);
+    this.createLabel(diceNode, '換暱稱', 15, '#FFFFFF', true, 82, 26);
     const diceBtn = diceNode.addComponent(Button);
     diceBtn.transition = Button.Transition.SCALE;
     diceNode.on(Button.EventType.CLICK, () => {
@@ -338,24 +340,24 @@ export class LobbyView {
     const speedTitle = new Node('SpeedLabel');
     speedTitle.layer = parent.layer;
     speedTitle.setPosition(-198, 0, 0);
-    this.createLabel(speedTitle, '進行速度', 14, PALETTE.inkDark, true, 96, 30);
+    this.createLabel(speedTitle, '進行速度', 16, PALETTE.inkDark, true, 100, 32);
     speedRow.addChild(speedTitle);
 
     SPEED_PRESETS.forEach((preset, idx) => {
       const btnNode = new Node(`SpeedBtn_${String(preset.id)}`);
       btnNode.layer = parent.layer;
       btnNode.setPosition(-72 + idx * 124, 0, 0);
-      btnNode.addComponent(UITransform).setContentSize(114, 32);
+      btnNode.addComponent(UITransform).setContentSize(114, 34);
       const bg = btnNode.addComponent(Graphics);
       this.speedBtnBgs.set(preset.id, bg);
       const lbl = this.createLabel(
         btnNode,
         SPEED_OPTION_TEXT[preset.id],
-        13,
+        15,
         PALETTE.inkDark,
         true,
-        108,
-        26,
+        110,
+        28,
       );
       this.speedBtnLabels.set(preset.id, lbl);
       const btn = btnNode.addComponent(Button);
@@ -382,11 +384,11 @@ export class LobbyView {
     this.leaderboardLabel = this.createLabel(
       boardBox,
       '排行榜載入中...',
-      13,
+      15,
       PALETTE.inkDark,
       false,
-      490,
-      82,
+      496,
+      86,
     );
     this.leaderboardLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     this.lobbyBody.addChild(boardBox);
@@ -397,7 +399,7 @@ export class LobbyView {
     primaryNode.setPosition(-136, -234, 0);
     primaryNode.addComponent(UITransform).setContentSize(256, 50);
     this.primaryBtnBg = primaryNode.addComponent(Graphics);
-    this.primaryBtnLabel = this.createLabel(primaryNode, '', 16, '#FFFFFF', true, 244, 38);
+    this.primaryBtnLabel = this.createLabel(primaryNode, '', 19, '#FFFFFF', true, 246, 40);
     this.primaryBtn = primaryNode.addComponent(Button);
     this.primaryBtn.transition = Button.Transition.SCALE;
     this.primaryBtn.zoomScale = 0.96;
@@ -424,7 +426,7 @@ export class LobbyView {
     secondaryNode.setPosition(136, -234, 0);
     secondaryNode.addComponent(UITransform).setContentSize(256, 50);
     this.secondaryBtnBg = secondaryNode.addComponent(Graphics);
-    this.secondaryBtnLabel = this.createLabel(secondaryNode, '', 16, '#FFFFFF', true, 244, 38);
+    this.secondaryBtnLabel = this.createLabel(secondaryNode, '', 19, '#FFFFFF', true, 246, 40);
     this.secondaryBtn = secondaryNode.addComponent(Button);
     this.secondaryBtn.transition = Button.Transition.SCALE;
     this.secondaryBtn.zoomScale = 0.96;
@@ -458,11 +460,11 @@ export class LobbyView {
     this.waitingTitleLabel = this.createLabel(
       waitTitleNode,
       '好友房間：----',
-      24,
+      26,
       PALETTE.accentSky,
       true,
-      520,
-      36,
+      540,
+      38,
     );
     this.waitingBody.addChild(waitTitleNode);
 
@@ -472,11 +474,11 @@ export class LobbyView {
     this.createLabel(
       waitSubNode,
       '複製連結傳給朋友，全員進房後由房主按下開始（空位由 Bot 補滿）',
-      13,
+      15,
       PALETTE.inkMuted,
       false,
-      540,
-      24,
+      560,
+      26,
     );
     this.waitingBody.addChild(waitSubNode);
 
@@ -490,11 +492,11 @@ export class LobbyView {
     this.copyLinkLabel = this.createLabel(
       copyNode,
       '🔗 複製好友邀請連結',
-      15,
+      17,
       '#FFFFFF',
       true,
-      320,
-      32,
+      324,
+      34,
     );
     const copyBtn = copyNode.addComponent(Button);
     copyBtn.transition = Button.Transition.SCALE;
@@ -518,11 +520,11 @@ export class LobbyView {
     this.waitingRosterLabel = this.createLabel(
       rosterBox,
       '等待玩家加入中...',
-      15,
+      17,
       PALETTE.inkDark,
       false,
-      480,
-      144,
+      484,
+      148,
     );
     this.waitingRosterLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     this.waitingBody.addChild(rosterBox);
@@ -537,10 +539,10 @@ export class LobbyView {
     this.hostStartLabel = this.createLabel(
       hostStartNode,
       '開始比賽（Bot 補滿 6 人）',
-      16,
+      18,
       '#FFFFFF',
       true,
-      300,
+      304,
       38,
     );
     this.hostStartBtn = hostStartNode.addComponent(Button);
@@ -557,7 +559,7 @@ export class LobbyView {
     leaveNode.addComponent(UITransform).setContentSize(156, 50);
     const lbBg = leaveNode.addComponent(Graphics);
     this.drawPill(lbBg, 156, 50, '#94A3B8');
-    this.createLabel(leaveNode, '離開房間', 15, '#FFFFFF', true, 144, 36);
+    this.createLabel(leaveNode, '離開房間', 17, '#FFFFFF', true, 144, 36);
     const leaveBtn = leaveNode.addComponent(Button);
     leaveBtn.transition = Button.Transition.SCALE;
     leaveBtn.zoomScale = 0.96;
@@ -790,9 +792,10 @@ export class LobbyView {
     this.dimGraphics.rect(-dimW * 0.5, -dimH * 0.5, dimW, dimH);
     this.dimGraphics.fill();
 
+    const maxScale = isTouchDevice() ? 1.22 : 1;
     const fitScale = Math.max(
       0.72,
-      Math.min(1, (visible.height - 28) / 568, (visible.width - 28) / 640),
+      Math.min(maxScale, (visible.height - 20) / 568, (visible.width - 20) / 640),
     );
     this.cardNode.setScale(fitScale, fitScale, 1);
   }

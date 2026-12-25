@@ -1,5 +1,5 @@
 import { Component, Node, ResolutionPolicy, UITransform, _decorator, view } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH } from './config';
+import { DESIGN_HEIGHT, DESIGN_WIDTH, isTouchDevice, tryLockLandscapeOrientation } from './config';
 import { JetDashGameController } from './JetDashGameController';
 
 const { ccclass } = _decorator;
@@ -14,6 +14,9 @@ export class JetDashBootstrap extends Component {
 
   protected override onLoad(): void {
     view.setDesignResolutionSize(DESIGN_WIDTH, DESIGN_HEIGHT, ResolutionPolicy.FIXED_HEIGHT);
+    if (isTouchDevice()) {
+      tryLockLandscapeOrientation();
+    }
 
     const background = this.createLayer('BackgroundLayer');
     const course = this.createLayer('CourseLayer');
