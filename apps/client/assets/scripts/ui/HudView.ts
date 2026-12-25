@@ -1,5 +1,13 @@
 import { Button, type Color, Label, Node, Sprite, UITransform, view } from 'cc';
-import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import {
+  DESIGN_HEIGHT,
+  DESIGN_WIDTH,
+  PALETTE,
+  hexColor,
+  isFullscreenSupported,
+  isTouchDevice,
+  toggleFullscreen,
+} from '../config';
 import { getProceduralAtlas } from '../render/ProceduralAtlas';
 import { COINS_PER_BOOST } from '../vendor/game-core/index';
 import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index';
@@ -33,6 +41,7 @@ export class HudView {
   private readonly progBg: Node;
   private readonly starBg: Node;
   private readonly rttBg: Node;
+  private readonly fullscreenBg: Node | null;
   private readonly muteBg: Node;
   private readonly energyBg: Node;
   private readonly energyTrack: Node;
@@ -44,6 +53,7 @@ export class HudView {
   private readonly rankLabelNode: Node;
   private readonly starLabelNode: Node;
   private readonly rttLabelNode: Node;
+  private readonly fullscreenLabelNode: Node | null;
   private readonly muteLabelNode: Node;
   private readonly energyTitleNode: Node;
   private readonly hintLabelNode: Node;
@@ -57,12 +67,15 @@ export class HudView {
   private readonly bannerBg: Node;
   private readonly bannerLabel: Label;
   private readonly barWidth = 340;
+  private readonly hintWidth: number;
 
   private readonly energyColorNormal: Color = hexColor(PALETTE.accentOrange);
   private readonly energyColorLow: Color = hexColor(PALETTE.accentRed);
   private readonly dotColorCache = new Map<number, Color>();
 
   private calloutTimer = 0;
+  private hintFadeTimer = 6;
+  private hintVisible = true;
   private lastRank = -1;
   private lastStars = -1;
   private lastCoinBoostProgress = -1;
@@ -137,6 +150,16 @@ export class HudView {
 
     this.starBg = this.createPillBg('StarBg', 156, 44, '#FFFFFF', 238);
     this.rttBg = this.createPillBg('RttBg', 92, 44, '#FFFFFF', 238);
+    if (isFullscreenSupported()) {
+      this.fullscreenBg = this.createPillBg('FullscreenBg', 48, 44, '#FFFFFF', 238);
+      const fsBtn = this.fullscreenBg.addComponent(Button);
+      fsBtn.transition = Button.Transition.SCALE;
+      this.fullscreenBg.on(Button.EventType.CLICK, () => {
+        toggleFullscreen();
+      });
+    } else {
+      this.fullscreenBg = null;
+    }
     this.muteBg = this.createPillBg('MuteBg', 52, 44, '#FFFFFF', 238);
     const muteBtn = this.muteBg.addComponent(Button);
     muteBtn.transition = Button.Transition.SCALE;
@@ -159,7 +182,9 @@ export class HudView {
     this.energyFillSprite.color = this.energyColorNormal;
     this.bgLayer.addChild(this.energyFillNode);
 
-    this.hintBg = this.createPillBg('HintBg', 260, 36, PALETTE.inkDark, 140);
+    const touchMode = isTouchDevice();
+    this.hintWidth = touchMode ? 160 : 260;
+    this.hintBg = this.createPillBg('HintBg', this.hintWidth, 36, PALETTE.inkDark, 140);
 
     // Text labels in textLayer (all consecutive)
     const rankObj = this.createLabel(
@@ -190,6 +215,13 @@ export class HudView {
     this.rttLabelNode = rttObj.node;
     this.rttLabel = rttObj.label;
 
+    if (this.fullscreenBg !== null) {
+      const fsObj = this.createLabel(this.textLayer, '⛶', 19, PALETTE.inkDark, true, 44, 36);
+      this.fullscreenLabelNode = fsObj.node;
+    } else {
+      this.fullscreenLabelNode = null;
+    }
+
     const muteObj = this.createLabel(this.textLayer, '🔊', 20, PALETTE.inkDark, false, 48, 36);
     this.muteLabelNode = muteObj.node;
     this.muteLabel = muteObj.label;
@@ -207,11 +239,11 @@ export class HudView {
 
     const hintObj = this.createLabel(
       this.textLayer,
-      '空白鍵 / 長按畫面噴射',
+      touchMode ? '長按畫面噴射' : '空白鍵 / 長按畫面噴射',
       14,
       '#FFFFFF',
       true,
-      240,
+      this.hintWidth - 16,
       28,
     );
     this.hintLabelNode = hintObj.node;
@@ -256,6 +288,13 @@ export class HudView {
     this.calloutTimer = 0;
   }
 
+  public resetMatchHints(): void {
+    this.hintFadeTimer = 6;
+    this.hintVisible = true;
+    this.hintBg.active = true;
+    this.hintLabelNode.active = true;
+  }
+
   public update(
     dt: number,
     rank: number,
@@ -270,6 +309,14 @@ export class HudView {
       this.calloutTimer -= dt;
       if (this.calloutTimer <= 0) {
         this.bannerBg.active = false;
+      }
+    }
+    if (this.hintVisible) {
+      this.hintFadeTimer -= dt;
+      if (this.hintFadeTimer <= 0) {
+        this.hintVisible = false;
+        this.hintBg.active = false;
+        this.hintLabelNode.active = false;
       }
     }
 
@@ -362,17 +409,20 @@ export class HudView {
 
     const halfW = Math.max(460, visible.width * 0.5);
     const halfH = Math.max(300, visible.height * 0.5);
-    const topY = halfH - 42;
-    const bottomY = -halfH + 46;
+    const edgePad = Math.min(44, Math.max(12, (visible.width - DESIGN_WIDTH) * 0.06 + 12));
+    const topY = halfH - 40;
+    const bottomY = -halfH + 42;
 
-    const rankX = -halfW + 82;
-    this.progCenterX = -54;
+    const rankX = -halfW + edgePad + 65;
+    const muteX = halfW - edgePad - 26;
+    const hasFullscreen = this.fullscreenBg !== null && this.fullscreenLabelNode !== null;
+    const fullscreenX = muteX - 58;
+    const rttX = muteX - 78 - (hasFullscreen ? 58 : 0);
+    const starX = rttX - 132;
+    this.progCenterX = (rankX + 75 + (starX - 88)) * 0.5;
     this.progCenterY = topY;
-    const starX = halfW - 256;
-    const rttX = halfW - 124;
-    const muteX = halfW - 44;
-    const energyX = -halfW + 142;
-    const hintX = halfW - 148;
+    const energyX = -halfW + edgePad + 125;
+    const hintX = halfW - edgePad - this.hintWidth * 0.5;
 
     this.rankBg.setPosition(rankX, topY, 0);
     this.rankLabelNode.setPosition(rankX, topY, 0);
@@ -385,6 +435,11 @@ export class HudView {
 
     this.rttBg.setPosition(rttX, topY, 0);
     this.rttLabelNode.setPosition(rttX, topY, 0);
+
+    if (this.fullscreenBg !== null && this.fullscreenLabelNode !== null) {
+      this.fullscreenBg.setPosition(fullscreenX, topY, 0);
+      this.fullscreenLabelNode.setPosition(fullscreenX, topY, 0);
+    }
 
     this.muteBg.setPosition(muteX, topY, 0);
     this.muteLabelNode.setPosition(muteX, topY, 0);

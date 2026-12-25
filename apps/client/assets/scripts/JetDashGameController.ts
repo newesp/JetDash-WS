@@ -99,6 +99,7 @@ export class JetDashGameController {
   private inputSeq = 0;
   private inputAccum = 0;
   private cameraX = 0;
+  private cameraInitialized = false;
   private ambientScrollX = 0;
   private countdownRemainingMs = 0;
   private lastCountdownSec = -1;
@@ -108,6 +109,7 @@ export class JetDashGameController {
   private starCombo = 0;
   private starComboTimer = 0;
   private shakeTimer = 0;
+  private shakeDuration = 0;
   private shakeIntensity = 0;
   private readonly renderStatesScratch: RacerRenderState[] = [];
   private readonly progressListScratch: HudRacerProgress[] = [];
@@ -251,7 +253,7 @@ export class JetDashGameController {
         const pose = this.predictor.sampleRenderPose(renderAlpha, safeDt);
         localRenderEnergy = pose.energy;
         localRenderX = pose.x;
-        this.cameraX = pose.x - CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
+        this.updateCameraFollow(pose.x, safeDt);
         localRenderState = this.acquireRenderState(
           racerId,
           profile.characterId,
@@ -382,6 +384,7 @@ export class JetDashGameController {
 
     // Keep camera framed on the starting line with racers visibly lined up and waiting.
     this.cameraX = -CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
+    this.cameraInitialized = true;
     this.background.update(this.cameraX);
     this.course.update(this.cameraX, dt);
 
@@ -496,10 +499,12 @@ export class JetDashGameController {
           this.starComboTimer = 0;
           this.shakeTimer = 0;
           this.resetShakeOffset();
+          this.cameraInitialized = false;
           this.inputSeq = 0;
           this.inputAccum = 0;
           this.interpolator.clear();
           this.initPredictor();
+          this.hudView.resetMatchHints();
           this.audio.playCountdown(true);
           this.hudView.showBanner('GO!', PALETTE.accentMint, 0.85);
         }
@@ -592,24 +597,24 @@ export class JetDashGameController {
       case MatchEventType.HAZARD_HIT:
         if (actorId === this.localRacerId) {
           this.audio.playHazard();
-          this.racerView.triggerSquash(actorId, 0.64);
-          this.triggerCameraShake(0.22, 11);
+          this.racerView.triggerSquash(actorId, 0.78);
+          this.triggerCameraShake(0.14, 4.5);
           if (pose !== undefined) {
-            this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.accentRed, 9);
+            this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.accentRed, 6);
             if (value > 0) {
               this.racerView.emitBurst(
                 pose.x,
                 pose.y + 0.6,
                 this.cameraX,
                 PALETTE.starGold,
-                Math.min(10, value * 3),
+                Math.min(6, value * 2),
               );
             }
           }
           this.hudView.showBanner(
             value > 0 ? `撞到了！-${String(value)} ★` : 'BONK! 撞到障礙',
             PALETTE.accentRed,
-            0.75,
+            0.6,
           );
         }
         break;
@@ -623,7 +628,32 @@ export class JetDashGameController {
     this.activeBaseSpeedX = getSpeedPresetMetadata(preset).baseSpeedX;
   }
 
+  private updateCameraFollow(localX: number, dt: number): void {
+    const targetCameraX = localX - CAMERA_PLAYER_OFFSET_X / WORLD_PX_PER_METER;
+    if (!this.cameraInitialized || Math.abs(targetCameraX - this.cameraX) > 24) {
+      this.cameraX = targetCameraX;
+      this.cameraInitialized = true;
+      return;
+    }
+
+    if (targetCameraX >= this.cameraX) {
+      const forwardAlpha = 1 - Math.exp(-24 * dt);
+      this.cameraX += (targetCameraX - this.cameraX) * forwardAlpha;
+      return;
+    }
+
+    // Hold camera steady across brief knockbacks / minor lag corrections so the world
+    // never jolts backward; only ease backward gently if correction exceeds slack.
+    const maxBackwardSlackM = 3.5;
+    const minAllowedCameraX = targetCameraX + maxBackwardSlackM;
+    if (this.cameraX > minAllowedCameraX) {
+      const backwardAlpha = 1 - Math.exp(-6 * dt);
+      this.cameraX += (minAllowedCameraX - this.cameraX) * backwardAlpha;
+    }
+  }
+
   private triggerCameraShake(durationSec: number, intensityPx: number): void {
+    this.shakeDuration = Math.max(this.shakeDuration, durationSec);
     this.shakeTimer = Math.max(this.shakeTimer, durationSec);
     this.shakeIntensity = Math.max(this.shakeIntensity, intensityPx);
   }
@@ -637,7 +667,8 @@ export class JetDashGameController {
       this.resetShakeOffset();
       return;
     }
-    const mag = this.shakeIntensity * (this.shakeTimer / 0.22);
+    const norm = this.shakeDuration > 0 ? this.shakeTimer / this.shakeDuration : 0;
+    const mag = this.shakeIntensity * norm;
     const sx = (Math.random() * 2 - 1) * mag;
     const sy = (Math.random() * 2 - 1) * mag * 0.7;
     for (let i = 0; i < this.worldShakeLayers.length; i += 1) {
@@ -646,6 +677,7 @@ export class JetDashGameController {
   }
 
   private resetShakeOffset(): void {
+    this.shakeDuration = 0;
     this.shakeIntensity = 0;
     for (let i = 0; i < this.worldShakeLayers.length; i += 1) {
       this.worldShakeLayers[i]?.setPosition(0, 0, 0);

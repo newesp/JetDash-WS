@@ -7,6 +7,7 @@ import {
   Sprite,
   SpriteFrame,
   UITransform,
+  view,
 } from 'cc';
 import {
   DESIGN_HEIGHT,
@@ -14,7 +15,9 @@ import {
   PALETTE,
   buildRoomInviteUrl,
   hexColor,
+  isFullscreenSupported,
   pickRandomNickname,
+  toggleFullscreen,
 } from '../config';
 import type { ConnectionState, LeaderboardEntryDto } from '../core/NetworkClient';
 import {
@@ -96,6 +99,9 @@ const SPEED_OPTION_TEXT: Record<SpeedPresetValue, string> = {
  */
 export class LobbyView {
   public readonly root: Node;
+  private readonly dimTransform: UITransform;
+  private readonly dimGraphics: Graphics;
+  private readonly cardNode: Node;
   private readonly lobbyBody: Node;
   private readonly waitingBody: Node;
 
@@ -131,6 +137,8 @@ export class LobbyView {
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   private lastConnState: ConnectionState | null = null;
   private lastConnText = '';
+  private lastVisW = -1;
+  private lastVisH = -1;
 
   public constructor(parent: Node, callbacks: LobbyCallbacks, initialRoomCode = '') {
     this.invitedRoomCode = initialRoomCode;
@@ -142,16 +150,14 @@ export class LobbyView {
 
     const dim = new Node('DimBackdrop');
     dim.layer = parent.layer;
-    dim.addComponent(UITransform).setContentSize(DESIGN_WIDTH, DESIGN_HEIGHT);
+    this.dimTransform = dim.addComponent(UITransform);
     dim.addComponent(BlockInputEvents);
-    const dg = dim.addComponent(Graphics);
-    dg.fillColor = hexColor('#0F172A', 18);
-    dg.rect(-DESIGN_WIDTH * 0.6, -DESIGN_HEIGHT * 0.6, DESIGN_WIDTH * 1.2, DESIGN_HEIGHT * 1.2);
-    dg.fill();
+    this.dimGraphics = dim.addComponent(Graphics);
     this.root.addChild(dim);
 
     // Frosted card
     const card = new Node('LobbyCard');
+    this.cardNode = card;
     card.layer = parent.layer;
     card.addComponent(UITransform).setContentSize(640, 568);
     const cg = card.addComponent(Graphics);
@@ -162,6 +168,25 @@ export class LobbyView {
     cg.fill();
     cg.stroke();
     this.root.addChild(card);
+
+    if (isFullscreenSupported()) {
+      const fsNode = new Node('FullscreenBtn');
+      fsNode.layer = parent.layer;
+      fsNode.setPosition(274, 240, 0);
+      fsNode.addComponent(UITransform).setContentSize(40, 32);
+      const fsBg = fsNode.addComponent(Graphics);
+      fsBg.fillColor = hexColor('#E0F2FE');
+      fsBg.roundRect(-20, -16, 40, 32, 14);
+      fsBg.fill();
+      this.createLabel(fsNode, '⛶', 18, PALETTE.inkDark, true, 36, 28);
+      const fsBtn = fsNode.addComponent(Button);
+      fsBtn.transition = Button.Transition.SCALE;
+      fsBtn.zoomScale = 0.94;
+      fsNode.on(Button.EventType.CLICK, () => {
+        toggleFullscreen();
+      });
+      card.addChild(fsNode);
+    }
 
     // Status pill (shared across Lobby & Waiting Room)
     const statusNode = new Node('StatusPill');
@@ -541,10 +566,14 @@ export class LobbyView {
     });
     this.waitingBody.addChild(leaveNode);
 
+    this.layoutResponsive();
     this.setConnectionState('connecting', 0);
   }
 
   public setVisible(visible: boolean): void {
+    if (visible) {
+      this.layoutResponsive();
+    }
     this.root.active = visible;
   }
 
@@ -554,6 +583,7 @@ export class LobbyView {
     this.lobbyBody.active = true;
     this.waitingBody.active = false;
     this.refreshLobbyButtons();
+    this.layoutResponsive();
     this.root.active = true;
   }
 
@@ -567,6 +597,7 @@ export class LobbyView {
     this.activeRoomCode = roomCode;
     this.lobbyBody.active = false;
     this.waitingBody.active = true;
+    this.layoutResponsive();
     this.root.active = true;
 
     const speedMeta = getSpeedPresetMetadata(speedPreset);
@@ -741,6 +772,29 @@ export class LobbyView {
     g.fillColor = hexColor(hex);
     g.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.5);
     g.fill();
+  }
+
+  private layoutResponsive(): void {
+    const visible = view.getVisibleSize();
+    if (visible.width === this.lastVisW && visible.height === this.lastVisH) {
+      return;
+    }
+    this.lastVisW = visible.width;
+    this.lastVisH = visible.height;
+
+    const dimW = Math.max(DESIGN_WIDTH * 2.5, visible.width + 240);
+    const dimH = Math.max(DESIGN_HEIGHT * 1.5, visible.height + 240);
+    this.dimTransform.setContentSize(dimW, dimH);
+    this.dimGraphics.clear();
+    this.dimGraphics.fillColor = hexColor('#0F172A', 18);
+    this.dimGraphics.rect(-dimW * 0.5, -dimH * 0.5, dimW, dimH);
+    this.dimGraphics.fill();
+
+    const fitScale = Math.max(
+      0.72,
+      Math.min(1, (visible.height - 28) / 568, (visible.width - 28) / 640),
+    );
+    this.cardNode.setScale(fitScale, fitScale, 1);
   }
 
   private refreshSpeedButtons(): void {

@@ -7,7 +7,7 @@ export const MAX_RACERS_PER_MATCH = 6;
 
 export const BASE_SPEED_X = 28;
 export const BOOST_SPEED_MULTIPLIER = 1.42;
-export const STUN_SPEED_MULTIPLIER = 0.58;
+export const STUN_SPEED_MULTIPLIER = 0.65;
 export const STOMP_VICTIM_SLOW_MULTIPLIER = 0.68;
 
 export const GROUND_Y = 0;
@@ -23,14 +23,14 @@ export const ENERGY_DRAIN_PER_SEC = 0.34;
 export const ENERGY_REGEN_GROUND_PER_SEC = 0.85;
 export const ENERGY_REGEN_AIR_PER_SEC = 0.35;
 
-export const STUN_DURATION_SEC = 0.55;
+export const STUN_DURATION_SEC = 0.45;
 export const INVULNERABLE_DURATION_SEC = 0.9;
 export const BOOST_DURATION_SEC = 1.3;
-export const KNOCKBACK_DURATION_SEC = 0.24;
-export const KNOCKBACK_REPEAT_DURATION_SEC = 0.18;
-export const KNOCKBACK_SPEED_X = -10;
-export const KNOCKBACK_BOUNCE_VY = 5.5;
-export const AERIAL_KNOCKBACK_VY = -5.5;
+export const KNOCKBACK_DURATION_SEC = 0.16;
+export const KNOCKBACK_REPEAT_DURATION_SEC = 0.12;
+export const KNOCKBACK_SPEED_X = -5;
+export const KNOCKBACK_BOUNCE_VY = 4.5;
+export const AERIAL_KNOCKBACK_VY = -4.5;
 export const HAZARD_TOP_SNAP_TOLERANCE = 0.4;
 
 export const COIN_ENERGY_GAIN = 0.07;

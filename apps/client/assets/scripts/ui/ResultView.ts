@@ -7,6 +7,7 @@ import {
   Sprite,
   SpriteFrame,
   UITransform,
+  view,
 } from 'cc';
 import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
 import {
@@ -37,6 +38,9 @@ export interface ResultCallbacks {
  */
 export class ResultView {
   public readonly root: Node;
+  private readonly dimTransform: UITransform;
+  private readonly dimGraphics: Graphics;
+  private readonly cardNode: Node;
   private readonly headlineLabel: Label;
   private readonly gradeBadgeBg: Graphics;
   private readonly gradeBadgeLabel: Label;
@@ -46,6 +50,8 @@ export class ResultView {
   private readonly podiumScores: Label[] = [];
   private readonly podiumSprites: Sprite[] = [];
   private readonly spriteFrames = new Map<CharacterId, SpriteFrame>();
+  private lastVisW = -1;
+  private lastVisH = -1;
 
   public constructor(parent: Node, callbacks: ResultCallbacks) {
     this.root = new Node('ResultLayer');
@@ -53,15 +59,13 @@ export class ResultView {
     parent.addChild(this.root);
 
     const dim = new Node('Dim');
-    dim.addComponent(UITransform).setContentSize(DESIGN_WIDTH, DESIGN_HEIGHT);
+    this.dimTransform = dim.addComponent(UITransform);
     dim.addComponent(BlockInputEvents);
-    const dg = dim.addComponent(Graphics);
-    dg.fillColor = hexColor('#0F172A', 85);
-    dg.rect(-DESIGN_WIDTH * 0.6, -DESIGN_HEIGHT * 0.6, DESIGN_WIDTH * 1.2, DESIGN_HEIGHT * 1.2);
-    dg.fill();
+    this.dimGraphics = dim.addComponent(Graphics);
     this.root.addChild(dim);
 
     const card = new Node('ResultCard');
+    this.cardNode = card;
     card.addComponent(UITransform).setContentSize(620, 514);
     const cg = card.addComponent(Graphics);
     cg.fillColor = hexColor('#FFFFFF', 248);
@@ -149,6 +153,7 @@ export class ResultView {
       callbacks.onBackToLobby();
     });
 
+    this.layoutResponsive();
     this.root.active = false;
   }
 
@@ -222,11 +227,35 @@ export class ResultView {
       }
     }
 
+    this.layoutResponsive();
     this.root.active = true;
   }
 
   public hide(): void {
     this.root.active = false;
+  }
+
+  private layoutResponsive(): void {
+    const visible = view.getVisibleSize();
+    if (visible.width === this.lastVisW && visible.height === this.lastVisH) {
+      return;
+    }
+    this.lastVisW = visible.width;
+    this.lastVisH = visible.height;
+
+    const dimW = Math.max(DESIGN_WIDTH * 2.5, visible.width + 240);
+    const dimH = Math.max(DESIGN_HEIGHT * 1.5, visible.height + 240);
+    this.dimTransform.setContentSize(dimW, dimH);
+    this.dimGraphics.clear();
+    this.dimGraphics.fillColor = hexColor('#0F172A', 85);
+    this.dimGraphics.rect(-dimW * 0.5, -dimH * 0.5, dimW, dimH);
+    this.dimGraphics.fill();
+
+    const fitScale = Math.max(
+      0.72,
+      Math.min(1, (visible.height - 32) / 514, (visible.width - 32) / 620),
+    );
+    this.cardNode.setScale(fitScale, fitScale, 1);
   }
 
   private drawGradeBadge(grade: RacerGrade): void {

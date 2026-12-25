@@ -3,6 +3,7 @@ import {
   BASE_SPEED_X,
   BOOST_DURATION_SEC,
   FIXED_DT,
+  INVULNERABLE_DURATION_SEC,
   KNOCKBACK_DURATION_SEC,
   STUN_DURATION_SEC,
 } from '../constants.js';
@@ -163,28 +164,36 @@ export class ClientPredictor {
     this.state.knockbackTimer = isKnockback
       ? Math.max(this.state.knockbackTimer, KNOCKBACK_DURATION_SEC * 0.5)
       : 0;
+    if (isKnockback || isStunned) {
+      this.state.invulnTimer = Math.max(this.state.invulnTimer, INVULNERABLE_DURATION_SEC * 0.5);
+    }
     this.state.onSurface =
       authoritative.y <= 0.08 || (authoritative.vy === 0 && authoritative.y > 0);
 
     // Replay remaining unacknowledged inputs deterministically.
-    for (const input of this.pendingInputs) {
+    if (this.pendingInputs.length === 0) {
       copyState(this.state, this.prevState);
-      stepRacerKinematics(
-        this.state,
-        input.jetpackHeld,
-        dt,
-        this.baseSpeedX,
-        this.courseIndex,
-        this.hazardsScratch,
-      );
+    } else {
+      for (const input of this.pendingInputs) {
+        copyState(this.state, this.prevState);
+        stepRacerKinematics(
+          this.state,
+          input.jetpackHeld,
+          dt,
+          this.baseSpeedX,
+          this.courseIndex,
+          this.hazardsScratch,
+        );
+      }
     }
 
-    // Absorb minor reconciliation drift smoothly into visual offset rather than snapping.
+    // Absorb reconciliation drift smoothly (including high-RTT collision disagreements)
+    // instead of hard-snapping backward; only reset on extreme teleports/restarts.
     const dx = oldX - this.state.x;
     const dy = oldY - this.state.y;
-    if (Math.abs(dx) < 8 && Math.abs(dy) < 6) {
-      this.visualOffsetX += dx;
-      this.visualOffsetY += dy;
+    if (Math.abs(dx) < 28 && Math.abs(dy) < 12) {
+      this.visualOffsetX = Math.max(-20, Math.min(20, this.visualOffsetX + dx));
+      this.visualOffsetY = Math.max(-8, Math.min(8, this.visualOffsetY + dy));
     } else {
       this.visualOffsetX = 0;
       this.visualOffsetY = 0;
@@ -199,9 +208,10 @@ export class ClientPredictor {
    */
   public sampleRenderPose(alpha: number, dt: number): PredictedRacerPose {
     const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
-    const decay = Math.exp(-12 * Math.max(0, dt));
-    this.visualOffsetX *= decay;
-    this.visualOffsetY *= decay;
+    const clampedDt = Math.max(0, dt);
+    const decayRateX = this.visualOffsetX > 3 ? 7 : 11;
+    this.visualOffsetX *= Math.exp(-decayRateX * clampedDt);
+    this.visualOffsetY *= Math.exp(-12 * clampedDt);
     if (Math.abs(this.visualOffsetX) < 0.002) {
       this.visualOffsetX = 0;
     }

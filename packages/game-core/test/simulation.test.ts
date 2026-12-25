@@ -374,6 +374,48 @@ describe('MatchSimulation & networking helpers', () => {
     expect(later?.y).toBeCloseTo(3.5, 5);
   });
 
+  it('smoothly absorbs large high-RTT backward collision corrections without single-frame snap', () => {
+    const sim = new MatchSimulation({ courseSeed: 1, courseLengthM: 1000, racers: [twoRacers[0]] });
+    const baseState = sim.racers[0];
+    expect(baseState).toBeDefined();
+    if (baseState === undefined) {
+      return;
+    }
+
+    const predictor = new ClientPredictor(baseState, BASE_SPEED_X, sim.courseIndex);
+    // Simulate ~500 ms of unacknowledged forward flight (10 ticks @ 20 Hz).
+    for (let seq = 1; seq <= 10; seq += 1) {
+      predictor.applyInput({ inputSeq: seq, jetpackHeld: false });
+    }
+    const beforeReconcileX = predictor.sampleRenderPose(1, 0).x;
+    expect(beforeReconcileX).toBeGreaterThan(13);
+
+    // Server reports the racer hit an obstacle ~12 m behind predicted position with knockback+stun.
+    const serverBehindX = Math.max(0, beforeReconcileX - 12);
+    predictor.reconcile({
+      racerId: 1,
+      lastProcessedInputSeq: 10,
+      x: serverBehindX,
+      y: 0,
+      vx: KNOCKBACK_SPEED_X,
+      vy: 0,
+      energy: 0.9,
+      stars: 0,
+      flags: 0x04 | 0x10,
+    });
+
+    // Immediately after reconcile, render pose should NOT snap back by 12 m in a single frame.
+    const immediateRenderX = predictor.sampleRenderPose(1, 0.016).x;
+    expect(beforeReconcileX - immediateRenderX).toBeLessThan(2.5);
+
+    // Over ~0.5 s of frames, render pose smoothly converges toward the authoritative X.
+    let convergedX = immediateRenderX;
+    for (let frame = 0; frame < 30; frame += 1) {
+      convergedX = predictor.sampleRenderPose(1, 0.016).x;
+    }
+    expect(Math.abs(convergedX - serverBehindX)).toBeLessThan(1.5);
+  });
+
   it('reuses caller-supplied output arrays cleanly in CourseIndex range queries', () => {
     const course = generateCourse(123, 1000);
     const index = new CourseIndex(course);

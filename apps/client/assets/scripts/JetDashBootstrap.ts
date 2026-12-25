@@ -20,7 +20,7 @@ export class JetDashBootstrap extends Component {
     const racers = this.createLayer('RacerLayer');
     const particles = this.createLayer('ParticleLayer');
     const touchStage = this.createLayer('TouchStage');
-    touchStage.addComponent(UITransform).setContentSize(DESIGN_WIDTH * 2, DESIGN_HEIGHT * 2);
+    touchStage.addComponent(UITransform).setContentSize(DESIGN_WIDTH * 3, DESIGN_HEIGHT * 2);
 
     const hud = this.createLayer('HudLayer');
     const lobby = this.createLayer('LobbyLayer');

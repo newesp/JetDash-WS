@@ -167,3 +167,72 @@ export function updateBrowserRoomParam(roomCode: string): void {
     // Ignore history API restrictions in sandboxed iframes.
   }
 }
+
+export function isTouchDevice(): boolean {
+  const g = globalThis as {
+    readonly matchMedia?: (query: string) => { readonly matches: boolean };
+    readonly navigator?: { readonly maxTouchPoints?: number };
+  };
+  if (g.matchMedia?.('(pointer: coarse)').matches === true) {
+    return true;
+  }
+  return (g.navigator?.maxTouchPoints ?? 0) > 0;
+}
+
+interface FullscreenDocumentLike {
+  readonly fullscreenEnabled?: boolean;
+  readonly webkitFullscreenEnabled?: boolean;
+  readonly fullscreenElement?: object | null;
+  readonly webkitFullscreenElement?: object | null;
+  readonly documentElement?: {
+    readonly requestFullscreen?: () => Promise<void>;
+    readonly webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  readonly exitFullscreen?: () => Promise<void>;
+  readonly webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+function getFullscreenDocument(): FullscreenDocumentLike | undefined {
+  return (globalThis as { readonly document?: FullscreenDocumentLike }).document;
+}
+
+export function isFullscreenSupported(): boolean {
+  const doc = getFullscreenDocument();
+  if (doc === undefined) {
+    return false;
+  }
+  const el = doc.documentElement;
+  const canEnter = el?.requestFullscreen !== undefined || el?.webkitRequestFullscreen !== undefined;
+  const enabled = doc.fullscreenEnabled !== false && doc.webkitFullscreenEnabled !== false;
+  return canEnter && enabled;
+}
+
+export function isFullscreenActive(): boolean {
+  const doc = getFullscreenDocument();
+  return (doc?.fullscreenElement ?? doc?.webkitFullscreenElement ?? null) !== null;
+}
+
+export function toggleFullscreen(): void {
+  const doc = getFullscreenDocument();
+  if (doc === undefined) {
+    return;
+  }
+  try {
+    if (isFullscreenActive()) {
+      if (doc.exitFullscreen !== undefined) {
+        void doc.exitFullscreen().catch(() => undefined);
+      } else {
+        void doc.webkitExitFullscreen?.();
+      }
+      return;
+    }
+    const el = doc.documentElement;
+    if (el?.requestFullscreen !== undefined) {
+      void el.requestFullscreen().catch(() => undefined);
+    } else {
+      void el?.webkitRequestFullscreen?.();
+    }
+  } catch {
+    // Ignore browser gesture or WebView fullscreen restrictions.
+  }
+}
