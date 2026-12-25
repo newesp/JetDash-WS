@@ -9,7 +9,22 @@ import {
   UITransform,
 } from 'cc';
 import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
+import {
+  NO_HIT_BONUS,
+  RANK_BONUSES,
+  STAR_SCORE_VALUE,
+  STOMP_SCORE_VALUE,
+  computeRacerGrade,
+  type RacerGrade,
+} from '../vendor/game-core/index';
 import type { CharacterId, MatchResultEntry } from '../vendor/protocol/index';
+
+const GRADE_COLORS: Record<RacerGrade, string> = {
+  S: '#F59E0B',
+  A: '#38BDF8',
+  B: '#10B981',
+  C: '#94A3B8',
+};
 
 export interface ResultCallbacks {
   readonly onRematch: () => void;
@@ -23,7 +38,10 @@ export interface ResultCallbacks {
 export class ResultView {
   public readonly root: Node;
   private readonly headlineLabel: Label;
+  private readonly gradeBadgeBg: Graphics;
+  private readonly gradeBadgeLabel: Label;
   private readonly summaryLabel: Label;
+  private readonly breakdownLabel: Label;
   private readonly podiumNames: Label[] = [];
   private readonly podiumScores: Label[] = [];
   private readonly podiumSprites: Sprite[] = [];
@@ -44,23 +62,31 @@ export class ResultView {
     this.root.addChild(dim);
 
     const card = new Node('ResultCard');
-    card.addComponent(UITransform).setContentSize(600, 490);
+    card.addComponent(UITransform).setContentSize(620, 514);
     const cg = card.addComponent(Graphics);
     cg.fillColor = hexColor('#FFFFFF', 248);
-    cg.roundRect(-300, -245, 600, 490, 32);
+    cg.roundRect(-310, -257, 620, 514, 32);
     cg.fill();
     this.root.addChild(card);
 
     this.headlineLabel = this.createLabel(
       card,
       '賽事結算！',
-      30,
+      28,
       PALETTE.accentPink,
       true,
-      520,
+      420,
       44,
     );
-    this.headlineLabel.node.setPosition(0, 192, 0);
+    this.headlineLabel.node.setPosition(-36, 206, 0);
+
+    // Grade Badge (S / A / B / C)
+    const gradeNode = new Node('GradeBadge');
+    gradeNode.setPosition(234, 204, 0);
+    gradeNode.addComponent(UITransform).setContentSize(72, 54);
+    this.gradeBadgeBg = gradeNode.addComponent(Graphics);
+    this.gradeBadgeLabel = this.createLabel(gradeNode, 'S', 30, '#FFFFFF', true, 64, 46);
+    card.addChild(gradeNode);
 
     // 3-step Podium: index 0 = 1st (center), 1 = 2nd (left), 2 = 3rd (right)
     const podiumDefs = [
@@ -101,21 +127,24 @@ export class ResultView {
     });
 
     const summaryBox = new Node('SummaryBox');
-    summaryBox.setPosition(0, -106, 0);
+    summaryBox.setPosition(0, -110, 0);
     const sg = summaryBox.addComponent(Graphics);
     sg.fillColor = hexColor('#FFFBEB');
-    sg.roundRect(-240, -24, 480, 48, 16);
+    sg.roundRect(-270, -34, 540, 68, 18);
     sg.fill();
-    this.summaryLabel = this.createLabel(summaryBox, '', 16, PALETTE.inkDark, true, 460, 34);
+    this.summaryLabel = this.createLabel(summaryBox, '', 16, PALETTE.inkDark, true, 520, 26);
+    this.summaryLabel.node.setPosition(0, 13, 0);
+    this.breakdownLabel = this.createLabel(summaryBox, '', 13, PALETTE.inkMuted, false, 520, 24);
+    this.breakdownLabel.node.setPosition(0, -14, 0);
     card.addChild(summaryBox);
 
     // Buttons
-    const rematchNode = this.createButton(card, '再來一局', -115, -184, 200, 50, PALETTE.accentSky);
+    const rematchNode = this.createButton(card, '再來一局', -115, -198, 200, 50, PALETTE.accentSky);
     rematchNode.on(Button.EventType.CLICK, () => {
       callbacks.onRematch();
     });
 
-    const lobbyNode = this.createButton(card, '返回大廳', 115, -184, 200, 50, PALETTE.accentPink);
+    const lobbyNode = this.createButton(card, '返回大廳', 115, -198, 200, 50, PALETTE.accentPink);
     lobbyNode.on(Button.EventType.CLICK, () => {
       callbacks.onBackToLobby();
     });
@@ -133,13 +162,35 @@ export class ResultView {
   public show(entries: readonly MatchResultEntry[], localRacerId: number): void {
     const mine = entries.find((e) => e.racerId === localRacerId);
     if (mine !== undefined) {
+      const grade = computeRacerGrade(mine.score, mine.rank);
       this.headlineLabel.string =
         mine.rank === 1 ? '🏆 第 1 名！衝線冠軍' : `完成比賽！第 ${String(mine.rank)} 名`;
+      this.drawGradeBadge(grade);
       const sec = (mine.finishTimeMs / 1000).toFixed(1);
-      this.summaryLabel.string = `總分 ${String(mine.score)}  •  星星 ×${String(mine.stars)}  •  ${sec}s`;
+      this.summaryLabel.string = `綜合評級 ${grade}  •  總分 ${String(mine.score)}  •  完賽 ${sec}s`;
+
+      const rankBonus = RANK_BONUSES[mine.rank - 1] ?? 100;
+      const coinBonus = mine.stars * STAR_SCORE_VALUE;
+      const stomps = mine.stomps ?? 0;
+      const hazardHits = mine.hazardHits ?? 0;
+      const parts = [
+        `名次 +${String(rankBonus)}`,
+        `金幣 ×${String(mine.stars)} (+${String(coinBonus)})`,
+      ];
+      if (stomps > 0) {
+        parts.push(`踩頭 ×${String(stomps)} (+${String(stomps * STOMP_SCORE_VALUE)})`);
+      }
+      if (hazardHits === 0) {
+        parts.push(`無傷 +${String(NO_HIT_BONUS)}`);
+      } else {
+        parts.push(`撞擊 ${String(hazardHits)} 次`);
+      }
+      this.breakdownLabel.string = parts.join('  •  ');
     } else {
       this.headlineLabel.string = '比賽結束！';
+      this.drawGradeBadge('B');
       this.summaryLabel.string = '';
+      this.breakdownLabel.string = '';
     }
 
     for (let i = 0; i < 3; i += 1) {
@@ -156,8 +207,9 @@ export class ResultView {
         sprite.node.active = false;
         continue;
       }
+      const entryGrade = computeRacerGrade(entry.score, entry.rank);
       nameLabel.string = entry.racerId === localRacerId ? `★ ${entry.nickname}` : entry.nickname;
-      scoreLabel.string = `${String(entry.score)} 分`;
+      scoreLabel.string = `[${entryGrade}] ${String(entry.score)} 分`;
       const frame = this.spriteFrames.get(entry.characterId);
       if (frame !== undefined) {
         sprite.node.layer = this.root.layer;
@@ -175,6 +227,14 @@ export class ResultView {
 
   public hide(): void {
     this.root.active = false;
+  }
+
+  private drawGradeBadge(grade: RacerGrade): void {
+    this.gradeBadgeBg.clear();
+    this.gradeBadgeBg.fillColor = hexColor(GRADE_COLORS[grade]);
+    this.gradeBadgeBg.roundRect(-36, -27, 72, 54, 18);
+    this.gradeBadgeBg.fill();
+    this.gradeBadgeLabel.string = grade;
   }
 
   private createButton(

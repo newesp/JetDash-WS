@@ -83,12 +83,21 @@ export class AudioSynth {
     this.playTone(280, 880, 0.24, 0.09, 'sawtooth');
   }
 
+  public playCoinBoost(): void {
+    this.playTone(523, 784, 0.14, 0.09, 'triangle');
+    setTimeout(() => {
+      this.playTone(784, 1175, 0.22, 0.1, 'triangle');
+    }, 90);
+  }
+
   public playStomp(): void {
     this.playTone(220, 560, 0.18, 0.12, 'square');
   }
 
   public playHazard(): void {
-    this.playTone(240, 85, 0.22, 0.11, 'sawtooth');
+    // Punchy low solid-impact thud + downward buzz so hitting an obstacle feels unmistakable.
+    this.playTone(170, 55, 0.2, 0.15, 'square');
+    this.playTone(290, 95, 0.24, 0.1, 'sawtooth');
   }
 
   public playCountdown(isGo: boolean): void {

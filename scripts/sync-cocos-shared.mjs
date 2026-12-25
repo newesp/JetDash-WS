@@ -34,11 +34,30 @@ function stripRelativeJsExtensions(source) {
   return source.replace(/(from\s+['"]\.\.?\/[^'"]+)\.js(['"])/g, '$1$2');
 }
 
+async function removeStaleTsFiles(destDir, expectedPaths) {
+  let entries;
+  try {
+    entries = await readdir(destDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const fullPath = join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      await removeStaleTsFiles(fullPath, expectedPaths);
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !expectedPaths.has(fullPath)) {
+      await rm(fullPath, { force: true });
+    }
+  }
+}
+
 async function syncPackage(srcDir, destDir, rewrite) {
   const files = await listTsFiles(srcDir);
+  const expectedPaths = new Set();
   for (const file of files) {
     const relPath = relative(srcDir, file);
     const outPath = join(destDir, relPath);
+    expectedPaths.add(outPath);
     await mkdir(dirname(outPath), { recursive: true });
     let content = await readFile(file, 'utf8');
     if (rewrite) {
@@ -47,11 +66,12 @@ async function syncPackage(srcDir, destDir, rewrite) {
     content = stripRelativeJsExtensions(content);
     await writeFile(outPath, `${HEADER}${content}`, 'utf8');
   }
+  await removeStaleTsFiles(destDir, expectedPaths);
   return files.length;
 }
 
 async function main() {
-  await rm(vendorRoot, { recursive: true, force: true });
+  // Preserve Cocos Creator .meta files inside vendor/ so AssetDB does not lose UUIDs while open.
   await mkdir(vendorRoot, { recursive: true });
 
   const protocolCount = await syncPackage(

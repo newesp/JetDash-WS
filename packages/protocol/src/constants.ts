@@ -57,12 +57,68 @@ export const MatchPhase = {
 
 export type MatchPhaseValue = (typeof MatchPhase)[keyof typeof MatchPhase];
 
+export const SpeedPreset = {
+  SLOW: 0,
+  NORMAL: 1,
+  FAST: 2,
+} as const;
+
+export type SpeedPresetValue = (typeof SpeedPreset)[keyof typeof SpeedPreset];
+
+export const DEFAULT_SPEED_PRESET: SpeedPresetValue = SpeedPreset.FAST;
+
+export interface SpeedPresetMetadata {
+  readonly id: SpeedPresetValue;
+  readonly label: string;
+  readonly baseSpeedX: number;
+  readonly courseLengthM: number;
+}
+
+const SLOW_PRESET: SpeedPresetMetadata = {
+  id: SpeedPreset.SLOW,
+  label: '慢',
+  baseSpeedX: 18,
+  courseLengthM: 900,
+};
+
+const NORMAL_PRESET: SpeedPresetMetadata = {
+  id: SpeedPreset.NORMAL,
+  label: '中',
+  baseSpeedX: 23,
+  courseLengthM: 1150,
+};
+
+const FAST_PRESET: SpeedPresetMetadata = {
+  id: SpeedPreset.FAST,
+  label: '快',
+  baseSpeedX: 28,
+  courseLengthM: 1400,
+};
+
+export const SPEED_PRESETS: readonly SpeedPresetMetadata[] = [
+  SLOW_PRESET,
+  NORMAL_PRESET,
+  FAST_PRESET,
+] as const;
+
+export function getSpeedPresetMetadata(preset: SpeedPresetValue): SpeedPresetMetadata {
+  switch (preset) {
+    case SpeedPreset.SLOW:
+      return SLOW_PRESET;
+    case SpeedPreset.NORMAL:
+      return NORMAL_PRESET;
+    case SpeedPreset.FAST:
+      return FAST_PRESET;
+  }
+}
+
 export const MatchEventType = {
   STOMP: 1,
   STAR_COLLECTED: 2,
   BOOST_PAD: 3,
   HAZARD_HIT: 4,
   RACER_FINISHED: 5,
+  COIN_BOOST: 6,
 } as const;
 
 export type MatchEventTypeValue = (typeof MatchEventType)[keyof typeof MatchEventType];
@@ -72,6 +128,7 @@ export const RacerFlag = {
   BOOSTED: 1 << 1,
   STUNNED: 1 << 2,
   FINISHED: 1 << 3,
+  KNOCKBACK: 1 << 4,
 } as const;
 
 export const ServerErrorCode = {

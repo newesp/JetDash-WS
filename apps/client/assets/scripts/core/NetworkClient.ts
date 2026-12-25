@@ -1,9 +1,11 @@
 import type { ClientEndpoints } from '../config';
 import {
+  DEFAULT_SPEED_PRESET,
   PacketFramer,
   encodePacket,
   type CharacterId,
   type ProtocolMessage,
+  type SpeedPresetValue,
 } from '../vendor/protocol/index';
 
 export type ConnectionState =
@@ -42,6 +44,7 @@ export class NetworkClient {
   private lastReconnectToken = '';
   private lastNickname = '';
   private lastCharacterId: CharacterId = 0;
+  private lastSpeedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET;
 
   public constructor(endpoints: ClientEndpoints, callbacks: NetworkClientCallbacks) {
     this.endpoints = endpoints;
@@ -99,16 +102,19 @@ export class NetworkClient {
     characterId: CharacterId,
     reconnectToken = '',
     roomCode = '',
+    speedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET,
   ): void {
     this.lastNickname = nickname;
     this.lastCharacterId = characterId;
     this.lastReconnectToken = reconnectToken;
+    this.lastSpeedPreset = speedPreset;
     this.send({
       kind: 'joinRoom',
       nickname,
       characterId,
       reconnectToken,
       roomCode,
+      speedPreset,
     });
   }
 
@@ -178,7 +184,13 @@ export class NetworkClient {
       this.setState('connected');
       this.startPingLoop();
       if (this.lastReconnectToken.length > 0 && this.lastNickname.length > 0) {
-        this.joinRoom(this.lastNickname, this.lastCharacterId, this.lastReconnectToken);
+        this.joinRoom(
+          this.lastNickname,
+          this.lastCharacterId,
+          this.lastReconnectToken,
+          '',
+          this.lastSpeedPreset,
+        );
       }
     };
 

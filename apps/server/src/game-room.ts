@@ -12,14 +12,17 @@ import {
 } from '@jetdash/game-core';
 import {
   CHARACTER_COUNT,
+  DEFAULT_SPEED_PRESET,
   MatchPhase,
   ServerErrorCode,
   encodePacket,
+  getSpeedPresetMetadata,
   isCharacterId,
   type CharacterId,
   type MatchPhaseValue,
   type ProtocolMessage,
   type RacerProfile,
+  type SpeedPresetValue,
 } from '@jetdash/protocol';
 import type { LeaderboardStore } from './leaderboard.js';
 import type { Logger } from './logger.js';
@@ -69,6 +72,9 @@ export interface JoinOutcome {
 export class GameRoom {
   public readonly roomId: string;
   public readonly roomCode: string;
+  public readonly speedPreset: SpeedPresetValue;
+  public readonly baseSpeedX: number;
+  public readonly courseLengthM: number;
   private readonly config: GameRoomConfig;
   private readonly leaderboard: LeaderboardStore;
   private readonly logger: Logger;
@@ -97,9 +103,15 @@ export class GameRoom {
     logger: Logger,
     roomCode = '',
     onAbandoned?: (room: GameRoom) => void,
+    speedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET,
+    courseLengthOverride?: number,
   ) {
+    const presetMeta = getSpeedPresetMetadata(speedPreset);
     this.roomId = roomId;
     this.roomCode = roomCode;
+    this.speedPreset = speedPreset;
+    this.baseSpeedX = presetMeta.baseSpeedX;
+    this.courseLengthM = courseLengthOverride ?? presetMeta.courseLengthM;
     this.config = config;
     this.leaderboard = leaderboard;
     this.logger = logger;
@@ -456,7 +468,8 @@ export class GameRoom {
 
     this.simulation = new MatchSimulation({
       courseSeed: this.courseSeed,
-      courseLengthM: this.config.courseLengthM,
+      courseLengthM: this.courseLengthM,
+      baseSpeedX: this.baseSpeedX,
       racers: setups,
     });
     this.botController = new BotController(this.courseSeed ^ 0x9e3779b9);
@@ -474,7 +487,9 @@ export class GameRoom {
     this.logger.info('room.match_started', {
       roomId: this.roomId,
       courseSeed: this.courseSeed,
-      courseLengthM: this.config.courseLengthM,
+      courseLengthM: this.courseLengthM,
+      speedPreset: this.speedPreset,
+      baseSpeedX: this.baseSpeedX,
       racerCount: setups.length,
     });
   }
@@ -589,8 +604,9 @@ export class GameRoom {
       reconnectToken: participant.reconnectToken,
       reconnected,
       courseSeed: this.courseSeed,
-      courseLengthM: this.config.courseLengthM,
+      courseLengthM: this.courseLengthM,
       serverTimeMs: Date.now(),
+      speedPreset: this.speedPreset,
     });
   }
 
@@ -612,10 +628,11 @@ export class GameRoom {
       phase: this.phase,
       countdownMs,
       courseSeed: this.courseSeed,
-      courseLengthM: this.config.courseLengthM,
+      courseLengthM: this.courseLengthM,
       racers,
       roomCode: this.roomCode,
       hostRacerId: this.hostRacerId,
+      speedPreset: this.speedPreset,
     };
   }
 

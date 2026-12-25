@@ -100,17 +100,42 @@ export function getProceduralAtlas(): ProceduralAtlasFrames {
   ctx.fill();
   ctx.restore();
 
-  // 5. Golden Star with soft halo (60x60 at 228, 4)
+  // 5. Shiny Gold Coin with Star Emblem (60x60 at 228, 4)
   ctx.save();
   ctx.translate(258, 34);
-  ctx.fillStyle = 'rgba(251, 191, 36, 0.28)';
+  // Warm gold outer halo
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.26)';
   ctx.beginPath();
-  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.arc(0, 0, 27, 0, Math.PI * 2);
   ctx.fill();
 
+  // Outer coin rim
   ctx.beginPath();
-  const outerR = 19;
-  const innerR = 9;
+  ctx.arc(0, 0, 21, 0, Math.PI * 2);
+  ctx.fillStyle = '#D97706';
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#92400E';
+  ctx.stroke();
+
+  // Bright gold coin face
+  ctx.beginPath();
+  ctx.arc(0, 0, 17, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.starGold;
+  ctx.fill();
+
+  // Top-left specular shine crescent
+  ctx.beginPath();
+  ctx.arc(-4, -5, 11, Math.PI * 0.9, Math.PI * 1.65);
+  ctx.strokeStyle = '#FEF9C3';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Center embossed star emblem
+  ctx.beginPath();
+  const outerR = 10;
+  const innerR = 4.6;
   for (let i = 0; i < 10; i += 1) {
     const r = i % 2 === 0 ? outerR : innerR;
     const a = (i * Math.PI) / 5 - Math.PI / 2;
@@ -123,49 +148,104 @@ export function getProceduralAtlas(): ProceduralAtlasFrames {
     }
   }
   ctx.closePath();
-  ctx.fillStyle = PALETTE.starGold;
+  ctx.fillStyle = '#FFFBEB';
   ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = PALETTE.starRim;
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#B45309';
   ctx.stroke();
   ctx.restore();
 
-  // 6. Ground Barrier Hazard (56x98 at 296, 4)
+  // 6. Solid Mario-Style Pipe / Stone Pillar Obstacle (60x104 at 294, 4)
   ctx.save();
   ctx.translate(324, 4);
-  ctx.fillStyle = PALETTE.hazardGround;
-  ctx.strokeStyle = '#FFFFFF';
+  // Lower pipe shaft (inset from cap, solid dark outline)
+  ctx.fillStyle = '#16A34A';
+  ctx.strokeStyle = PALETTE.inkDark;
   ctx.lineWidth = 4;
-  drawRoundRect(ctx, -24, 2, 48, 92, 14);
+  ctx.fillRect(-21, 24, 42, 76);
+  // Specular highlight stripe on left of shaft
+  ctx.fillStyle = '#4ADE80';
+  ctx.fillRect(-16, 26, 8, 72);
+  ctx.fillStyle = '#86EFAC';
+  ctx.fillRect(-14, 26, 3, 72);
+  // Deep shadow stripe on right of shaft
+  ctx.fillStyle = '#15803D';
+  ctx.fillRect(8, 26, 11, 72);
+  // Horizontal shadow seam right under pipe lip
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+  ctx.fillRect(-20, 26, 40, 7);
+  // Subtle masonry/metal rivets near base so it feels heavy & anchored
+  ctx.fillStyle = '#14532D';
+  ctx.fillRect(-21, 90, 42, 10);
+  ctx.strokeRect(-21, 24, 42, 76);
+
+  // Flared overhanging top pipe cap (stands out unmistakably as a solid standable platform)
+  ctx.fillStyle = '#22C55E';
+  drawRoundRect(ctx, -27, 2, 54, 24, 5);
   ctx.fill();
+  // Specular highlight & right shading on cap
+  ctx.fillStyle = '#86EFAC';
+  ctx.fillRect(-21, 5, 8, 18);
+  ctx.fillStyle = '#15803D';
+  ctx.fillRect(11, 5, 13, 18);
+  // Top rim highlight line
+  ctx.fillStyle = '#DCFCE7';
+  ctx.fillRect(-23, 4, 46, 3);
+  drawRoundRect(ctx, -27, 2, 54, 24, 5);
   ctx.stroke();
-
-  ctx.fillStyle = PALETTE.hazardStripe;
-  drawRoundRect(ctx, -16, 36, 32, 12, 4);
-  ctx.fill();
-  drawRoundRect(ctx, -16, 64, 32, 12, 4);
-  ctx.fill();
-
-  ctx.fillStyle = '#FEF08A';
-  ctx.beginPath();
-  ctx.arc(0, 14, 8, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 
-  // 7. Aerial Laser Hazard (48x112 at 360, 4)
+  // 7. Solid Aerial Spiky Electric Barrier (52x112 at 358, 4)
   ctx.save();
   ctx.translate(384, 4);
-  ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
-  drawRoundRect(ctx, -14, 16, 28, 76, 8);
+  // Metallic side spikes along left & right edges
+  ctx.fillStyle = '#475569';
+  ctx.strokeStyle = PALETTE.inkDark;
+  ctx.lineWidth = 2.5;
+  for (let sy = 26; sy <= 82; sy += 18) {
+    // Left spike
+    ctx.beginPath();
+    ctx.moveTo(-16, sy - 6);
+    ctx.lineTo(-25, sy);
+    ctx.lineTo(-16, sy + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Right spike
+    ctx.beginPath();
+    ctx.moveTo(16, sy - 6);
+    ctx.lineTo(25, sy);
+    ctx.lineTo(16, sy + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Solid crimson hazard body with dark outline
+  ctx.fillStyle = '#DC2626';
+  ctx.strokeStyle = PALETTE.inkDark;
+  ctx.lineWidth = 3.5;
+  drawRoundRect(ctx, -16, 18, 32, 74, 4);
   ctx.fill();
-  ctx.fillStyle = PALETTE.laserCore;
-  drawRoundRect(ctx, -6, 18, 12, 72, 4);
+  ctx.stroke();
+  // Pulsing bright inner plasma core
+  ctx.fillStyle = '#FCA5A5';
+  drawRoundRect(ctx, -7, 22, 14, 66, 3);
   ctx.fill();
-  ctx.fillStyle = PALETTE.laserCap;
-  drawRoundRect(ctx, -20, 0, 40, 18, 8);
-  ctx.fill();
-  drawRoundRect(ctx, -20, 90, 40, 18, 8);
-  ctx.fill();
+  ctx.fillStyle = '#FFF1F2';
+  ctx.fillRect(-3, 24, 6, 62);
+  // Heavy dark-iron top & bottom emitter caps with yellow/black caution bands
+  const drawCap = (capY: number): void => {
+    ctx.fillStyle = '#334155';
+    drawRoundRect(ctx, -21, capY, 42, 18, 5);
+    ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(-14, capY + 5, 8, 8);
+    ctx.fillRect(6, capY + 5, 8, 8);
+    drawRoundRect(ctx, -21, capY, 42, 18, 5);
+    ctx.stroke();
+  };
+  drawCap(2);
+  drawCap(90);
   ctx.restore();
 
   // 8. White Rounded Pill (96x44 at 414, 4) - tinted for HUD pills & YOU tag
@@ -254,8 +334,8 @@ export function getProceduralAtlas(): ProceduralAtlasFrames {
     curb: sliceFrame(texture, 53, 3, 36, 14),
     cloud: sliceFrame(texture, 96, 6, 120, 74),
     star: sliceFrame(texture, 228, 4, 60, 60),
-    hazardGround: sliceFrame(texture, 296, 4, 56, 98),
-    aerialLaser: sliceFrame(texture, 360, 4, 48, 112),
+    hazardGround: sliceFrame(texture, 294, 4, 60, 104),
+    aerialLaser: sliceFrame(texture, 358, 4, 52, 112),
     pill: sliceFrame(texture, 415, 5, 94, 42),
     boostPad: sliceFrame(texture, 4, 124, 150, 22),
     finishArch: sliceFrame(texture, 360, 124, 128, 174),

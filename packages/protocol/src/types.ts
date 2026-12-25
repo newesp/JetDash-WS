@@ -4,8 +4,15 @@ import type {
   MatchPhaseValue,
   ProtocolErrorCode,
   ServerErrorCodeValue,
+  SpeedPresetValue,
 } from './constants.js';
-import { CHARACTER_COUNT, MatchEventType, MatchPhase, ServerErrorCode } from './constants.js';
+import {
+  CHARACTER_COUNT,
+  MatchEventType,
+  MatchPhase,
+  ServerErrorCode,
+  SpeedPreset,
+} from './constants.js';
 
 export interface RacerProfile {
   readonly racerId: number;
@@ -35,6 +42,8 @@ export interface MatchResultEntry {
   readonly finishTimeMs: number;
   readonly stars: number;
   readonly score: number;
+  readonly stomps?: number;
+  readonly hazardHits?: number;
 }
 
 export interface JoinRoomMessage {
@@ -44,6 +53,8 @@ export interface JoinRoomMessage {
   readonly reconnectToken: string;
   /** Empty = public quick match; 'CREATE' = create private room; code = join private room. */
   readonly roomCode?: string;
+  /** Desired room speed preset (defaults to FAST if omitted). */
+  readonly speedPreset?: SpeedPresetValue;
 }
 
 export interface StartMatchMessage {
@@ -74,6 +85,7 @@ export interface WelcomeMessage {
   readonly courseSeed: number;
   readonly courseLengthM: number;
   readonly serverTimeMs: number;
+  readonly speedPreset?: SpeedPresetValue;
 }
 
 export interface RoomStateMessage {
@@ -87,6 +99,7 @@ export interface RoomStateMessage {
   readonly roomCode: string;
   /** Racer ID of the private room host (0 for public auto-start rooms). */
   readonly hostRacerId: number;
+  readonly speedPreset?: SpeedPresetValue;
 }
 
 export interface MatchSnapshotMessage {
@@ -159,13 +172,18 @@ export function isMatchPhase(value: number): value is MatchPhaseValue {
   );
 }
 
+export function isSpeedPreset(value: number): value is SpeedPresetValue {
+  return value === SpeedPreset.SLOW || value === SpeedPreset.NORMAL || value === SpeedPreset.FAST;
+}
+
 export function isMatchEventType(value: number): value is MatchEventTypeValue {
   return (
     value === MatchEventType.STOMP ||
     value === MatchEventType.STAR_COLLECTED ||
     value === MatchEventType.BOOST_PAD ||
     value === MatchEventType.HAZARD_HIT ||
-    value === MatchEventType.RACER_FINISHED
+    value === MatchEventType.RACER_FINISHED ||
+    value === MatchEventType.COIN_BOOST
   );
 }
 

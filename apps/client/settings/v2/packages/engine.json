@@ -178,14 +178,7 @@
       }
     },
     "flags": {},
-    "includeModules": [
-      "2d",
-      "base",
-      "custom-pipeline",
-      "gfx-webgl",
-      "ui",
-      "websocket"
-    ],
+    "includeModules": ["2d", "base", "custom-pipeline", "gfx-webgl", "ui", "websocket"],
     "noDeprecatedFeatures": {
       "value": false,
       "version": ""

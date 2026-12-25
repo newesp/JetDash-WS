@@ -11,6 +11,7 @@ import {
   RACER_SNAPSHOT_BYTES,
   RacerFlag,
   ServerErrorCode,
+  SpeedPreset,
   decodePacket,
   encodePacket,
   writePacketSeq,
@@ -28,6 +29,7 @@ describe('binary protocol codec', () => {
         characterId: 5,
         reconnectToken: 'tok_abc123',
         roomCode: '7K2P',
+        speedPreset: SpeedPreset.SLOW,
       },
     },
     {
@@ -57,6 +59,7 @@ describe('binary protocol codec', () => {
         courseSeed: 987654321,
         courseLengthM: 3000,
         serverTimeMs: 1735000000999,
+        speedPreset: SpeedPreset.NORMAL,
       },
     },
     {
@@ -73,6 +76,7 @@ describe('binary protocol codec', () => {
         ],
         roomCode: '7K2P',
         hostRacerId: 1,
+        speedPreset: SpeedPreset.SLOW,
       },
     },
     {
@@ -83,6 +87,16 @@ describe('binary protocol codec', () => {
         actorRacerId: 1,
         targetId: 4,
         value: 0,
+      },
+    },
+    {
+      name: 'matchEvent coinBoost',
+      msg: {
+        kind: 'matchEvent',
+        eventType: MatchEventType.COIN_BOOST,
+        actorRacerId: 1,
+        targetId: 10,
+        value: 1100,
       },
     },
     {
@@ -100,6 +114,8 @@ describe('binary protocol codec', () => {
             finishTimeMs: 49500,
             stars: 17,
             score: 1850,
+            stomps: 2,
+            hazardHits: 1,
           },
         ],
       },

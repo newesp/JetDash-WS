@@ -17,19 +17,75 @@ import {
   pickRandomNickname,
 } from '../config';
 import type { ConnectionState, LeaderboardEntryDto } from '../core/NetworkClient';
-import { CHARACTER_ROSTER, type CharacterId, type RacerProfile } from '../vendor/protocol/index';
+import {
+  CHARACTER_ROSTER,
+  DEFAULT_SPEED_PRESET,
+  SPEED_PRESETS,
+  SpeedPreset,
+  getSpeedPresetMetadata,
+  isSpeedPreset,
+  type CharacterId,
+  type RacerProfile,
+  type SpeedPresetValue,
+} from '../vendor/protocol/index';
 
 export interface LobbyCallbacks {
-  readonly onQuickMatchClick: (nickname: string, characterId: CharacterId) => void;
-  readonly onCreateFriendRoomClick: (nickname: string, characterId: CharacterId) => void;
+  readonly onQuickMatchClick: (
+    nickname: string,
+    characterId: CharacterId,
+    speedPreset: SpeedPresetValue,
+  ) => void;
+  readonly onCreateFriendRoomClick: (
+    nickname: string,
+    characterId: CharacterId,
+    speedPreset: SpeedPresetValue,
+  ) => void;
   readonly onJoinFriendRoomClick: (
     nickname: string,
     characterId: CharacterId,
     roomCode: string,
+    speedPreset: SpeedPresetValue,
   ) => void;
   readonly onStartPrivateMatchClick: () => void;
   readonly onLeavePrivateRoomClick: () => void;
 }
+
+const SPEED_STORAGE_KEY = 'jetdash_speed_preset';
+
+function loadSavedSpeedPreset(): SpeedPresetValue {
+  try {
+    const storage = (
+      globalThis as { readonly localStorage?: { getItem(key: string): string | null } }
+    ).localStorage;
+    const raw = storage?.getItem(SPEED_STORAGE_KEY);
+    if (raw !== null && raw !== undefined) {
+      const parsed = Number(raw);
+      if (isSpeedPreset(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage restrictions in sandboxed environments.
+  }
+  return DEFAULT_SPEED_PRESET;
+}
+
+function saveSpeedPreset(preset: SpeedPresetValue): void {
+  try {
+    const storage = (
+      globalThis as { readonly localStorage?: { setItem(key: string, value: string): void } }
+    ).localStorage;
+    storage?.setItem(SPEED_STORAGE_KEY, String(preset));
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+const SPEED_OPTION_TEXT: Record<SpeedPresetValue, string> = {
+  [SpeedPreset.SLOW]: '慢 • 輕鬆',
+  [SpeedPreset.NORMAL]: '中 • 標準',
+  [SpeedPreset.FAST]: '快 • 基準',
+};
 
 /**
  * Candy-pastel frosted Lobby overlay with:
@@ -64,8 +120,11 @@ export class LobbyView {
 
   private readonly charFrames = new Map<CharacterId, Graphics>();
   private readonly charSprites = new Map<CharacterId, Sprite>();
+  private readonly speedBtnBgs = new Map<SpeedPresetValue, Graphics>();
+  private readonly speedBtnLabels = new Map<SpeedPresetValue, Label>();
 
   private selectedCharacter: CharacterId = 0;
+  private selectedSpeedPreset: SpeedPresetValue = loadSavedSpeedPreset();
   private nickname: string = pickRandomNickname();
   private invitedRoomCode: string;
   private activeRoomCode = '';
@@ -94,12 +153,12 @@ export class LobbyView {
     // Frosted card
     const card = new Node('LobbyCard');
     card.layer = parent.layer;
-    card.addComponent(UITransform).setContentSize(640, 520);
+    card.addComponent(UITransform).setContentSize(640, 568);
     const cg = card.addComponent(Graphics);
     cg.fillColor = hexColor(PALETTE.cardBg, 245);
     cg.strokeColor = hexColor('#FFFFFF');
     cg.lineWidth = 5;
-    cg.roundRect(-320, -260, 640, 520, 32);
+    cg.roundRect(-320, -284, 640, 568, 32);
     cg.fill();
     cg.stroke();
     this.root.addChild(card);
@@ -107,7 +166,7 @@ export class LobbyView {
     // Status pill (shared across Lobby & Waiting Room)
     const statusNode = new Node('StatusPill');
     statusNode.layer = parent.layer;
-    statusNode.setPosition(0, 214, 0);
+    statusNode.setPosition(0, 240, 0);
     this.statusBg = statusNode.addComponent(Graphics);
     this.statusLabel = this.createLabel(
       statusNode,
@@ -123,8 +182,8 @@ export class LobbyView {
     // Title
     const titleNode = new Node('Title');
     titleNode.layer = parent.layer;
-    titleNode.setPosition(0, 162, 0);
-    this.createLabel(titleNode, 'JETDASH-WS', 42, PALETTE.accentPink, true, 500, 56);
+    titleNode.setPosition(0, 192, 0);
+    this.createLabel(titleNode, 'JETDASH-WS', 40, PALETTE.accentPink, true, 500, 52);
     card.addChild(titleNode);
 
     // --- 1. Main Lobby Body ---
@@ -134,24 +193,24 @@ export class LobbyView {
 
     const subtitleNode = new Node('Subtitle');
     subtitleNode.layer = parent.layer;
-    subtitleNode.setPosition(0, 126, 0);
+    subtitleNode.setPosition(0, 156, 0);
     this.createLabel(
       subtitleNode,
       this.invitedRoomCode.length > 0
         ? `🎉 受邀加入好友房間：${this.invitedRoomCode}（選好角色立刻進房）`
-        : '單鍵噴射多人競速 • 6 人即刻開跑 • 踩頭彈跳',
-      15,
+        : '單鍵噴射多人競速 • 實心水管可踩頂 • 集滿 10 金幣衝刺',
+      14,
       this.invitedRoomCode.length > 0 ? PALETTE.accentMint : PALETTE.inkMuted,
       this.invitedRoomCode.length > 0,
-      540,
-      26,
+      560,
+      24,
     );
     this.lobbyBody.addChild(subtitleNode);
 
     // 6-character selector grid
     const gridNode = new Node('CharacterGrid');
     gridNode.layer = parent.layer;
-    gridNode.setPosition(0, 38, 0);
+    gridNode.setPosition(0, 78, 0);
     this.lobbyBody.addChild(gridNode);
 
     CHARACTER_ROSTER.forEach((meta, idx) => {
@@ -201,35 +260,35 @@ export class LobbyView {
     // Nickname bar + random button
     const nameRow = new Node('NicknameRow');
     nameRow.layer = parent.layer;
-    nameRow.setPosition(0, -56, 0);
+    nameRow.setPosition(0, -10, 0);
     const ng = nameRow.addComponent(Graphics);
     ng.fillColor = hexColor('#F0F9FF');
-    ng.roundRect(-220, -20, 440, 40, 20);
+    ng.roundRect(-260, -19, 520, 38, 19);
     ng.fill();
 
     const nickTextNode = new Node('NicknameValue');
     nickTextNode.layer = parent.layer;
-    nickTextNode.setPosition(-28, 0, 0);
+    nickTextNode.setPosition(-38, 0, 0);
     this.nicknameLabel = this.createLabel(
       nickTextNode,
       `暱稱：${this.nickname}`,
-      16,
+      15,
       PALETTE.inkDark,
       true,
-      320,
-      32,
+      360,
+      30,
     );
     nameRow.addChild(nickTextNode);
 
     const diceNode = new Node('ShuffleBtn');
     diceNode.layer = parent.layer;
-    diceNode.setPosition(168, 0, 0);
-    diceNode.addComponent(UITransform).setContentSize(82, 32);
+    diceNode.setPosition(204, 0, 0);
+    diceNode.addComponent(UITransform).setContentSize(84, 30);
     const diceBg = diceNode.addComponent(Graphics);
     diceBg.fillColor = hexColor(PALETTE.accentSky);
-    diceBg.roundRect(-41, -16, 82, 32, 16);
+    diceBg.roundRect(-42, -15, 84, 30, 15);
     diceBg.fill();
-    this.createLabel(diceNode, '換暱稱', 13, '#FFFFFF', true, 76, 26);
+    this.createLabel(diceNode, '換暱稱', 13, '#FFFFFF', true, 78, 24);
     const diceBtn = diceNode.addComponent(Button);
     diceBtn.transition = Button.Transition.SCALE;
     diceNode.on(Button.EventType.CLICK, () => {
@@ -239,10 +298,58 @@ export class LobbyView {
     nameRow.addChild(diceNode);
     this.lobbyBody.addChild(nameRow);
 
+    // Speed preset selector row (before entering room; Fast = current baseline)
+    const speedRow = new Node('SpeedRow');
+    speedRow.layer = parent.layer;
+    speedRow.setPosition(0, -58, 0);
+    const speedBg = speedRow.addComponent(Graphics);
+    speedBg.fillColor = hexColor('#F8FAFC');
+    speedBg.strokeColor = hexColor('#E2E8F0');
+    speedBg.lineWidth = 2;
+    speedBg.roundRect(-260, -21, 520, 42, 21);
+    speedBg.fill();
+    speedBg.stroke();
+
+    const speedTitle = new Node('SpeedLabel');
+    speedTitle.layer = parent.layer;
+    speedTitle.setPosition(-198, 0, 0);
+    this.createLabel(speedTitle, '進行速度', 14, PALETTE.inkDark, true, 96, 30);
+    speedRow.addChild(speedTitle);
+
+    SPEED_PRESETS.forEach((preset, idx) => {
+      const btnNode = new Node(`SpeedBtn_${String(preset.id)}`);
+      btnNode.layer = parent.layer;
+      btnNode.setPosition(-72 + idx * 124, 0, 0);
+      btnNode.addComponent(UITransform).setContentSize(114, 32);
+      const bg = btnNode.addComponent(Graphics);
+      this.speedBtnBgs.set(preset.id, bg);
+      const lbl = this.createLabel(
+        btnNode,
+        SPEED_OPTION_TEXT[preset.id],
+        13,
+        PALETTE.inkDark,
+        true,
+        108,
+        26,
+      );
+      this.speedBtnLabels.set(preset.id, lbl);
+      const btn = btnNode.addComponent(Button);
+      btn.transition = Button.Transition.SCALE;
+      btn.zoomScale = 0.95;
+      btnNode.on(Button.EventType.CLICK, () => {
+        this.selectedSpeedPreset = preset.id;
+        saveSpeedPreset(preset.id);
+        this.refreshSpeedButtons();
+      });
+      speedRow.addChild(btnNode);
+    });
+    this.refreshSpeedButtons();
+    this.lobbyBody.addChild(speedRow);
+
     // Compact Top-5 Leaderboard box
     const boardBox = new Node('LeaderboardBox');
     boardBox.layer = parent.layer;
-    boardBox.setPosition(0, -136, 0);
+    boardBox.setPosition(0, -142, 0);
     const bb = boardBox.addComponent(Graphics);
     bb.fillColor = hexColor('#FFFBEB');
     bb.roundRect(-260, -48, 520, 96, 18);
@@ -262,7 +369,7 @@ export class LobbyView {
     // Bottom CTA row: Primary (left) + Secondary (right)
     const primaryNode = new Node('PrimaryActionBtn');
     primaryNode.layer = parent.layer;
-    primaryNode.setPosition(-136, -216, 0);
+    primaryNode.setPosition(-136, -234, 0);
     primaryNode.addComponent(UITransform).setContentSize(256, 50);
     this.primaryBtnBg = primaryNode.addComponent(Graphics);
     this.primaryBtnLabel = this.createLabel(primaryNode, '', 16, '#FFFFFF', true, 244, 38);
@@ -275,16 +382,21 @@ export class LobbyView {
           this.nickname,
           this.selectedCharacter,
           this.invitedRoomCode,
+          this.selectedSpeedPreset,
         );
       } else {
-        callbacks.onQuickMatchClick(this.nickname, this.selectedCharacter);
+        callbacks.onQuickMatchClick(
+          this.nickname,
+          this.selectedCharacter,
+          this.selectedSpeedPreset,
+        );
       }
     });
     this.lobbyBody.addChild(primaryNode);
 
     const secondaryNode = new Node('SecondaryActionBtn');
     secondaryNode.layer = parent.layer;
-    secondaryNode.setPosition(136, -216, 0);
+    secondaryNode.setPosition(136, -234, 0);
     secondaryNode.addComponent(UITransform).setContentSize(256, 50);
     this.secondaryBtnBg = secondaryNode.addComponent(Graphics);
     this.secondaryBtnLabel = this.createLabel(secondaryNode, '', 16, '#FFFFFF', true, 244, 38);
@@ -293,9 +405,17 @@ export class LobbyView {
     this.secondaryBtn.zoomScale = 0.96;
     secondaryNode.on(Button.EventType.CLICK, () => {
       if (this.invitedRoomCode.length > 0) {
-        callbacks.onQuickMatchClick(this.nickname, this.selectedCharacter);
+        callbacks.onQuickMatchClick(
+          this.nickname,
+          this.selectedCharacter,
+          this.selectedSpeedPreset,
+        );
       } else {
-        callbacks.onCreateFriendRoomClick(this.nickname, this.selectedCharacter);
+        callbacks.onCreateFriendRoomClick(
+          this.nickname,
+          this.selectedCharacter,
+          this.selectedSpeedPreset,
+        );
       }
     });
     this.lobbyBody.addChild(secondaryNode);
@@ -442,13 +562,15 @@ export class LobbyView {
     racers: readonly RacerProfile[],
     localRacerId: number,
     hostRacerId: number,
+    speedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET,
   ): void {
     this.activeRoomCode = roomCode;
     this.lobbyBody.active = false;
     this.waitingBody.active = true;
     this.root.active = true;
 
-    this.waitingTitleLabel.string = `好友房間：${roomCode}（${String(racers.length)} / 6 人）`;
+    const speedMeta = getSpeedPresetMetadata(speedPreset);
+    this.waitingTitleLabel.string = `好友房間：${roomCode}（${String(racers.length)} / 6 人 • 速度：${speedMeta.label}）`;
 
     const lines: string[] = [];
     for (let i = 0; i < racers.length; i += 1) {
@@ -619,6 +741,25 @@ export class LobbyView {
     g.fillColor = hexColor(hex);
     g.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.5);
     g.fill();
+  }
+
+  private refreshSpeedButtons(): void {
+    for (const preset of SPEED_PRESETS) {
+      const bg = this.speedBtnBgs.get(preset.id);
+      const lbl = this.speedBtnLabels.get(preset.id);
+      if (bg === undefined || lbl === undefined) {
+        continue;
+      }
+      const active = preset.id === this.selectedSpeedPreset;
+      const activeColor =
+        preset.id === SpeedPreset.SLOW
+          ? PALETTE.accentMint
+          : preset.id === SpeedPreset.NORMAL
+            ? PALETTE.accentSky
+            : PALETTE.accentPink;
+      this.drawPill(bg, 114, 32, active ? activeColor : '#E2E8F0');
+      lbl.color = hexColor(active ? '#FFFFFF' : PALETTE.inkDark);
+    }
   }
 
   private refreshCharacterBorders(): void {

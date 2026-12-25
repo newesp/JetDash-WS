@@ -23,9 +23,14 @@ export interface RacerState {
   vy: number;
   energy: number;
   stars: number;
+  coinBoostProgress: number;
+  stomps: number;
+  hazardHits: number;
   jetting: boolean;
+  onSurface: boolean;
   boostTimer: number;
   stunTimer: number;
+  knockbackTimer: number;
   invulnTimer: number;
   stompSlowTimer: number;
   finished: boolean;
@@ -55,6 +60,12 @@ export type SimulationEvent =
       readonly kind: 'hazardHit';
       readonly racerId: number;
       readonly hazardId: number;
+      readonly coinsDropped: number;
+    }
+  | {
+      readonly kind: 'coinBoost';
+      readonly racerId: number;
+      readonly totalStars: number;
     }
   | {
       readonly kind: 'racerFinished';

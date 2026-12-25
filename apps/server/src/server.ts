@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_SPEED_PRESET,
   HEADER_MSG_TYPE_OFFSET,
   MsgType,
   PacketFramer,
@@ -191,6 +192,7 @@ export function createJetDashServer(options: JetDashServerOptions = {}): JetDash
               msg.characterId,
               msg.reconnectToken,
               msg.roomCode ?? '',
+              msg.speedPreset ?? DEFAULT_SPEED_PRESET,
             );
             if (!joined.ok) {
               sendPacket({

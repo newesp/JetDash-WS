@@ -1,6 +1,7 @@
 export {
   CHARACTER_COUNT,
   CHARACTER_ROSTER,
+  DEFAULT_SPEED_PRESET,
   HEADER_BYTE_LENGTH,
   HEADER_MSG_TYPE_OFFSET,
   HEADER_SEQ_OFFSET,
@@ -14,7 +15,10 @@ export {
   PROTOCOL_VERSION,
   RACER_SNAPSHOT_BYTES,
   RacerFlag,
+  SPEED_PRESETS,
   ServerErrorCode,
+  SpeedPreset,
+  getSpeedPresetMetadata,
 } from './constants.js';
 export type {
   CharacterId,
@@ -24,6 +28,8 @@ export type {
   MsgTypeValue,
   ProtocolErrorCode,
   ServerErrorCodeValue,
+  SpeedPresetMetadata,
+  SpeedPresetValue,
 } from './constants.js';
 
 export {
@@ -40,7 +46,13 @@ export {
 export { decodePacket, encodePacket, writePacketSeq } from './codec.js';
 export { PacketFramer } from './framer.js';
 
-export { isCharacterId, isMatchEventType, isMatchPhase, isServerErrorCode } from './types.js';
+export {
+  isCharacterId,
+  isMatchEventType,
+  isMatchPhase,
+  isServerErrorCode,
+  isSpeedPreset,
+} from './types.js';
 export type {
   DecodeResult,
   ErrorMessage,

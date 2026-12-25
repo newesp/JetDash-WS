@@ -39,13 +39,13 @@ export class BotController {
   }
 
   public decideJetpack(racer: RacerState, courseIndex: CourseIndex): boolean {
-    if (racer.finished || racer.stunTimer > 0 || racer.energy <= 0.05) {
+    if (racer.finished || racer.knockbackTimer > 0 || racer.energy <= 0.05) {
       return false;
     }
 
     const profile = this.getProfile(racer.racerId);
     const hazards = courseIndex.queryHazards(
-      racer.x + 1,
+      racer.x - 0.5,
       racer.x + profile.lookaheadM,
       this.hazardsScratch,
     );

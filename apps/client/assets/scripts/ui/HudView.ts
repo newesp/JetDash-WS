@@ -1,6 +1,7 @@
 import { Button, type Color, Label, Node, Sprite, UITransform, view } from 'cc';
 import { DESIGN_HEIGHT, DESIGN_WIDTH, PALETTE, hexColor } from '../config';
 import { getProceduralAtlas } from '../render/ProceduralAtlas';
+import { COINS_PER_BOOST } from '../vendor/game-core/index';
 import { CHARACTER_ROSTER, type CharacterId } from '../vendor/protocol/index';
 
 export interface HudRacerProgress {
@@ -64,6 +65,7 @@ export class HudView {
   private calloutTimer = 0;
   private lastRank = -1;
   private lastStars = -1;
+  private lastCoinBoostProgress = -1;
   private lastRttMs = -1;
   private lastEnergyLow = false;
   private lastVisW = -1;
@@ -133,7 +135,7 @@ export class HudView {
       });
     }
 
-    this.starBg = this.createPillBg('StarBg', 108, 44, '#FFFFFF', 238);
+    this.starBg = this.createPillBg('StarBg', 156, 44, '#FFFFFF', 238);
     this.rttBg = this.createPillBg('RttBg', 92, 44, '#FFFFFF', 238);
     this.muteBg = this.createPillBg('MuteBg', 52, 44, '#FFFFFF', 238);
     const muteBtn = this.muteBg.addComponent(Button);
@@ -172,7 +174,15 @@ export class HudView {
     this.rankLabelNode = rankObj.node;
     this.rankLabel = rankObj.label;
 
-    const starObj = this.createLabel(this.textLayer, '★ 0', 18, PALETTE.accentAmber, true, 96, 36);
+    const starObj = this.createLabel(
+      this.textLayer,
+      `★ 0 • ⚡0/${String(COINS_PER_BOOST)}`,
+      15,
+      PALETTE.accentAmber,
+      true,
+      148,
+      36,
+    );
     this.starLabelNode = starObj.node;
     this.starLabel = starObj.label;
 
@@ -253,6 +263,7 @@ export class HudView {
     energy: number,
     rttMs: number,
     progressList: readonly HudRacerProgress[],
+    coinBoostProgress = 0,
   ): void {
     this.layoutResponsive();
     if (this.calloutTimer > 0) {
@@ -266,9 +277,10 @@ export class HudView {
       this.lastRank = rank;
       this.rankLabel.string = `#${String(rank)} / 6`;
     }
-    if (stars !== this.lastStars) {
+    if (stars !== this.lastStars || coinBoostProgress !== this.lastCoinBoostProgress) {
       this.lastStars = stars;
-      this.starLabel.string = `★ ${String(stars)}`;
+      this.lastCoinBoostProgress = coinBoostProgress;
+      this.starLabel.string = `★ ${String(stars)} • ⚡${String(coinBoostProgress)}/${String(COINS_PER_BOOST)}`;
     }
     if (rttMs !== this.lastRttMs) {
       this.lastRttMs = rttMs;
@@ -354,10 +366,10 @@ export class HudView {
     const bottomY = -halfH + 46;
 
     const rankX = -halfW + 82;
-    this.progCenterX = -30;
+    this.progCenterX = -54;
     this.progCenterY = topY;
-    const starX = halfW - 238;
-    const rttX = halfW - 128;
+    const starX = halfW - 256;
+    const rttX = halfW - 124;
     const muteX = halfW - 44;
     const energyX = -halfW + 142;
     const hintX = halfW - 148;

@@ -1,5 +1,13 @@
 import { RacerFlag, type RacerSnapshot } from '@jetdash/protocol';
-import { BOOST_DURATION_SEC, FIXED_DT, STUN_DURATION_SEC } from '../constants.js';
+import {
+  BASE_SPEED_X,
+  BOOST_DURATION_SEC,
+  FIXED_DT,
+  KNOCKBACK_DURATION_SEC,
+  STUN_DURATION_SEC,
+} from '../constants.js';
+import type { CourseIndex } from '../course/course-index.js';
+import type { HazardEntity } from '../course/types.js';
 import { stepRacerKinematics } from '../simulation/match-simulation.js';
 import type { RacerInput, RacerState } from '../simulation/types.js';
 
@@ -34,9 +42,14 @@ function copyState(src: RacerState, dst: RacerState): void {
   dst.vy = src.vy;
   dst.energy = src.energy;
   dst.stars = src.stars;
+  dst.coinBoostProgress = src.coinBoostProgress;
+  dst.stomps = src.stomps;
+  dst.hazardHits = src.hazardHits;
   dst.jetting = src.jetting;
+  dst.onSurface = src.onSurface;
   dst.boostTimer = src.boostTimer;
   dst.stunTimer = src.stunTimer;
+  dst.knockbackTimer = src.knockbackTimer;
   dst.invulnTimer = src.invulnTimer;
   dst.stompSlowTimer = src.stompSlowTimer;
   dst.finished = src.finished;
@@ -55,10 +68,19 @@ export class ClientPredictor {
   private readonly state: RacerState;
   private readonly poseScratch: MutablePredictedRacerPose;
   private readonly renderPoseScratch: MutablePredictedRacerPose;
+  private readonly baseSpeedX: number;
+  private readonly courseIndex: CourseIndex | undefined;
+  private readonly hazardsScratch: HazardEntity[] = [];
   private visualOffsetX = 0;
   private visualOffsetY = 0;
 
-  public constructor(initialState: RacerState) {
+  public constructor(
+    initialState: RacerState,
+    baseSpeedX = BASE_SPEED_X,
+    courseIndex?: CourseIndex,
+  ) {
+    this.baseSpeedX = baseSpeedX;
+    this.courseIndex = courseIndex;
     this.state = { ...initialState };
     this.prevState = { ...initialState };
     this.poseScratch = {
@@ -90,7 +112,14 @@ export class ClientPredictor {
     copyState(this.state, this.prevState);
     this.pendingInputs.push(input);
     this.state.lastProcessedInputSeq = input.inputSeq;
-    stepRacerKinematics(this.state, input.jetpackHeld, dt);
+    stepRacerKinematics(
+      this.state,
+      input.jetpackHeld,
+      dt,
+      this.baseSpeedX,
+      this.courseIndex,
+      this.hazardsScratch,
+    );
     return this.pose;
   }
 
@@ -121,18 +150,31 @@ export class ClientPredictor {
     this.state.jetting = (authoritative.flags & RacerFlag.JETTING) !== 0;
     this.state.finished = (authoritative.flags & RacerFlag.FINISHED) !== 0;
 
-    // Mirror active speed modifiers so replayed inputs match server speed.
+    // Mirror active speed & knockback modifiers so replayed inputs match server speed.
     const isBoosted = (authoritative.flags & RacerFlag.BOOSTED) !== 0;
     const isStunned = (authoritative.flags & RacerFlag.STUNNED) !== 0;
+    const isKnockback = (authoritative.flags & RacerFlag.KNOCKBACK) !== 0;
     this.state.boostTimer = isBoosted
       ? Math.max(this.state.boostTimer, BOOST_DURATION_SEC * 0.5)
       : 0;
     this.state.stunTimer = isStunned ? Math.max(this.state.stunTimer, STUN_DURATION_SEC * 0.5) : 0;
+    this.state.knockbackTimer = isKnockback
+      ? Math.max(this.state.knockbackTimer, KNOCKBACK_DURATION_SEC * 0.5)
+      : 0;
+    this.state.onSurface =
+      authoritative.y <= 0.08 || (authoritative.vy === 0 && authoritative.y > 0);
 
     // Replay remaining unacknowledged inputs deterministically.
     for (const input of this.pendingInputs) {
       copyState(this.state, this.prevState);
-      stepRacerKinematics(this.state, input.jetpackHeld, dt);
+      stepRacerKinematics(
+        this.state,
+        input.jetpackHeld,
+        dt,
+        this.baseSpeedX,
+        this.courseIndex,
+        this.hazardsScratch,
+      );
     }
 
     // Absorb minor reconciliation drift smoothly into visual offset rather than snapping.

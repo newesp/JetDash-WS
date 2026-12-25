@@ -23,9 +23,20 @@ export const ENERGY_DRAIN_PER_SEC = 0.34;
 export const ENERGY_REGEN_GROUND_PER_SEC = 0.85;
 export const ENERGY_REGEN_AIR_PER_SEC = 0.35;
 
-export const STUN_DURATION_SEC = 0.75;
-export const INVULNERABLE_DURATION_SEC = 1.4;
+export const STUN_DURATION_SEC = 0.55;
+export const INVULNERABLE_DURATION_SEC = 0.9;
 export const BOOST_DURATION_SEC = 1.3;
+export const KNOCKBACK_DURATION_SEC = 0.24;
+export const KNOCKBACK_REPEAT_DURATION_SEC = 0.18;
+export const KNOCKBACK_SPEED_X = -10;
+export const KNOCKBACK_BOUNCE_VY = 5.5;
+export const AERIAL_KNOCKBACK_VY = -5.5;
+export const HAZARD_TOP_SNAP_TOLERANCE = 0.4;
+
+export const COIN_ENERGY_GAIN = 0.07;
+export const COINS_PER_BOOST = 10;
+export const COIN_BOOST_DURATION_SEC = 1.1;
+export const HAZARD_COIN_DROP = 3;
 
 export const STOMP_BOUNCE_VY = 14.5;
 export const STOMP_SLOW_DURATION_SEC = 0.6;
@@ -42,6 +53,8 @@ export const SAFE_FINISH_ZONE_M = 70;
 
 export const RANK_BONUSES = [1000, 750, 550, 400, 280, 200] as const;
 export const STAR_SCORE_VALUE = 50;
+export const STOMP_SCORE_VALUE = 100;
+export const NO_HIT_BONUS = 150;
 
 export const BOT_DISPLAY_NAMES = [
   'Jet Bunny Bot',

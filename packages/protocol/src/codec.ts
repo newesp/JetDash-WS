@@ -11,6 +11,7 @@ import {
   quantizeY,
 } from './binary.js';
 import {
+  DEFAULT_SPEED_PRESET,
   HEADER_BYTE_LENGTH,
   HEADER_SEQ_OFFSET,
   MAX_PAYLOAD_BYTES,
@@ -26,7 +27,13 @@ import type {
   RacerProfile,
   RacerSnapshot,
 } from './types.js';
-import { isCharacterId, isMatchEventType, isMatchPhase, isServerErrorCode } from './types.js';
+import {
+  isCharacterId,
+  isMatchEventType,
+  isMatchPhase,
+  isServerErrorCode,
+  isSpeedPreset,
+} from './types.js';
 
 const sharedWriter = new BinaryWriter(256);
 
@@ -56,6 +63,7 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
       writer.writeUint8(message.characterId);
       writer.writeString(message.reconnectToken);
       writer.writeString(message.roomCode ?? '');
+      writer.writeUint8(message.speedPreset ?? DEFAULT_SPEED_PRESET);
       break;
     case 'playerInput':
       msgType = MsgType.PLAYER_INPUT;
@@ -81,6 +89,7 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
       writer.writeUint32(message.courseSeed);
       writer.writeUint32(message.courseLengthM);
       writer.writeFloat64(message.serverTimeMs);
+      writer.writeUint8(message.speedPreset ?? DEFAULT_SPEED_PRESET);
       break;
     case 'roomState':
       msgType = MsgType.ROOM_STATE;
@@ -97,6 +106,7 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
       }
       writer.writeString(message.roomCode);
       writer.writeUint8(message.hostRacerId);
+      writer.writeUint8(message.speedPreset ?? DEFAULT_SPEED_PRESET);
       break;
     case 'matchSnapshot':
       msgType = MsgType.MATCH_SNAPSHOT;
@@ -136,6 +146,8 @@ export function encodePacket(message: ProtocolMessage, seq: number): Uint8Array 
         writer.writeUint32(entry.finishTimeMs);
         writer.writeUint16(Math.min(0xffff, Math.max(0, Math.round(entry.stars))));
         writer.writeUint32(Math.max(0, Math.round(entry.score)));
+        writer.writeUint8(Math.min(255, Math.max(0, Math.round(entry.stomps ?? 0))));
+        writer.writeUint8(Math.min(255, Math.max(0, Math.round(entry.hazardHits ?? 0))));
       }
       break;
     case 'pong':
@@ -185,7 +197,18 @@ function decodeBody(
       if (roomCode === undefined) {
         return undefined;
       }
-      return { kind: 'joinRoom', nickname, characterId, reconnectToken, roomCode };
+      const speedPresetRaw = reader.remaining > 0 ? reader.readUint8() : DEFAULT_SPEED_PRESET;
+      if (speedPresetRaw === undefined || !isSpeedPreset(speedPresetRaw)) {
+        return undefined;
+      }
+      return {
+        kind: 'joinRoom',
+        nickname,
+        characterId,
+        reconnectToken,
+        roomCode,
+        speedPreset: speedPresetRaw,
+      };
     }
     case MsgType.PLAYER_INPUT: {
       const inputSeq = reader.readUint32();
@@ -214,6 +237,7 @@ function decodeBody(
       const courseSeed = reader.readUint32();
       const courseLengthM = reader.readUint32();
       const serverTimeMs = reader.readFloat64();
+      const speedPresetRaw = reader.remaining > 0 ? reader.readUint8() : DEFAULT_SPEED_PRESET;
       if (
         roomId === undefined ||
         racerId === undefined ||
@@ -223,7 +247,9 @@ function decodeBody(
         courseSeed === undefined ||
         courseLengthM === undefined ||
         serverTimeMs === undefined ||
-        !Number.isFinite(serverTimeMs)
+        !Number.isFinite(serverTimeMs) ||
+        speedPresetRaw === undefined ||
+        !isSpeedPreset(speedPresetRaw)
       ) {
         return undefined;
       }
@@ -236,6 +262,7 @@ function decodeBody(
         courseSeed,
         courseLengthM,
         serverTimeMs,
+        speedPreset: speedPresetRaw,
       };
     }
     case MsgType.ROOM_STATE: {
@@ -275,7 +302,13 @@ function decodeBody(
       }
       const roomCode = reader.remaining > 0 ? reader.readString() : '';
       const hostRacerId = reader.remaining > 0 ? reader.readUint8() : 0;
-      if (roomCode === undefined || hostRacerId === undefined) {
+      const speedPresetRaw = reader.remaining > 0 ? reader.readUint8() : DEFAULT_SPEED_PRESET;
+      if (
+        roomCode === undefined ||
+        hostRacerId === undefined ||
+        speedPresetRaw === undefined ||
+        !isSpeedPreset(speedPresetRaw)
+      ) {
         return undefined;
       }
       return {
@@ -287,6 +320,7 @@ function decodeBody(
         racers,
         roomCode,
         hostRacerId,
+        speedPreset: speedPresetRaw,
       };
     }
     case MsgType.MATCH_SNAPSHOT: {
@@ -371,6 +405,8 @@ function decodeBody(
         const finishTimeMs = reader.readUint32();
         const stars = reader.readUint16();
         const score = reader.readUint32();
+        const stomps = reader.readUint8();
+        const hazardHits = reader.readUint8();
         if (
           racerId === undefined ||
           characterId === undefined ||
@@ -381,7 +417,9 @@ function decodeBody(
           rank === undefined ||
           finishTimeMs === undefined ||
           stars === undefined ||
-          score === undefined
+          score === undefined ||
+          stomps === undefined ||
+          hazardHits === undefined
         ) {
           return undefined;
         }
@@ -394,6 +432,8 @@ function decodeBody(
           finishTimeMs,
           stars,
           score,
+          stomps,
+          hazardHits,
         });
       }
       return { kind: 'matchResult', elapsedMs, entries };

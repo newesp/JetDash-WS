@@ -7,10 +7,14 @@ import {
   type RacerSnapshot,
 } from '@jetdash/protocol';
 import {
+  AERIAL_KNOCKBACK_VY,
   BASE_SPEED_X,
   BOOST_DURATION_SEC,
   BOOST_SPEED_MULTIPLIER,
   CEILING_Y,
+  COINS_PER_BOOST,
+  COIN_BOOST_DURATION_SEC,
+  COIN_ENERGY_GAIN,
   DEFAULT_COURSE_LENGTH_M,
   ENERGY_DRAIN_PER_SEC,
   ENERGY_REGEN_AIR_PER_SEC,
@@ -19,11 +23,17 @@ import {
   FIXED_DT_MS,
   GRAVITY,
   GROUND_Y,
-  HAZARD_HITBOX_MARGIN,
+  HAZARD_COIN_DROP,
+  HAZARD_TOP_SNAP_TOLERANCE,
   INVULNERABLE_DURATION_SEC,
   JETPACK_ACCEL,
+  KNOCKBACK_BOUNCE_VY,
+  KNOCKBACK_DURATION_SEC,
+  KNOCKBACK_REPEAT_DURATION_SEC,
+  KNOCKBACK_SPEED_X,
   MAX_VY,
   MIN_VY,
+  NO_HIT_BONUS,
   RACER_HALF_W,
   RACER_HEIGHT,
   RANK_BONUSES,
@@ -31,6 +41,7 @@ import {
   STOMP_BOUNCE_VY,
   STOMP_INVULN_DURATION_SEC,
   STOMP_MIN_FALL_VY,
+  STOMP_SCORE_VALUE,
   STOMP_SLOW_DURATION_SEC,
   STOMP_VICTIM_SLOW_MULTIPLIER,
   STUN_DURATION_SEC,
@@ -39,8 +50,22 @@ import {
 } from '../constants.js';
 import { generateCourse } from '../course/course-generator.js';
 import { CourseIndex } from '../course/course-index.js';
-import type { BoostPadEntity, CourseLayout, HazardEntity, StarEntity } from '../course/types.js';
+import type {
+  BoostPadEntity,
+  CourseLayout,
+  HazardEntity,
+  HazardKind,
+  StarEntity,
+} from '../course/types.js';
 import type { RacerInput, RacerSetup, RacerState, SimulationEvent } from './types.js';
+
+export type RacerGrade = 'S' | 'A' | 'B' | 'C';
+
+export interface SolidHazardHit {
+  readonly hazardId: number;
+  readonly kind: HazardKind;
+  readonly inflictedDamage: boolean;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -60,15 +85,41 @@ export function computeRacerFlags(racer: RacerState): number {
   if (racer.finished) {
     flags |= RacerFlag.FINISHED;
   }
+  if (racer.knockbackTimer > 0) {
+    flags |= RacerFlag.KNOCKBACK;
+  }
   return flags;
 }
 
-export function computeRacerScore(rank: number, stars: number): number {
+export function computeRacerScore(
+  rank: number,
+  stars: number,
+  stomps = 0,
+  hazardHits = 0,
+  finished = true,
+): number {
   const rankBonus = RANK_BONUSES[rank - 1] ?? 100;
-  return rankBonus + stars * STAR_SCORE_VALUE;
+  const noHitBonus = finished && hazardHits === 0 ? NO_HIT_BONUS : 0;
+  return rankBonus + stars * STAR_SCORE_VALUE + stomps * STOMP_SCORE_VALUE + noHitBonus;
 }
 
-function computeHorizontalVelocity(racer: RacerState): number {
+export function computeRacerGrade(score: number, rank: number): RacerGrade {
+  if (score >= 1650 || (rank === 1 && score >= 1500)) {
+    return 'S';
+  }
+  if (score >= 1200) {
+    return 'A';
+  }
+  if (score >= 800) {
+    return 'B';
+  }
+  return 'C';
+}
+
+function computeHorizontalVelocity(racer: RacerState, baseSpeedX = BASE_SPEED_X): number {
+  if (racer.knockbackTimer > 0) {
+    return KNOCKBACK_SPEED_X;
+  }
   let speedMultiplier = 1;
   if (racer.boostTimer > 0) {
     speedMultiplier *= BOOST_SPEED_MULTIPLIER;
@@ -78,31 +129,44 @@ function computeHorizontalVelocity(racer: RacerState): number {
   } else if (racer.stompSlowTimer > 0) {
     speedMultiplier *= STOMP_VICTIM_SLOW_MULTIPLIER;
   }
-  return BASE_SPEED_X * speedMultiplier;
+  return baseSpeedX * speedMultiplier;
 }
 
 /**
- * Pure deterministic per-racer kinematics step shared between server authority
- * and client-side input prediction.
+ * Pure deterministic per-racer kinematics & solid obstacle resolution shared
+ * between server authority and client-side input prediction.
  */
-export function stepRacerKinematics(racer: RacerState, jetpackHeld: boolean, dt: number): void {
+export function stepRacerKinematics(
+  racer: RacerState,
+  jetpackHeld: boolean,
+  dt: number,
+  baseSpeedX = BASE_SPEED_X,
+  courseIndex?: CourseIndex,
+  hazardsScratch?: HazardEntity[],
+): SolidHazardHit | null {
   if (racer.finished) {
     racer.jetting = false;
     racer.vx = 0;
     racer.vy = 0;
-    return;
+    return null;
   }
+
+  const prevX = racer.x;
+  const prevY = racer.y;
+  const wasOnSurface = racer.onSurface || racer.y <= GROUND_Y + 0.08;
 
   racer.boostTimer = Math.max(0, racer.boostTimer - dt);
   racer.stunTimer = Math.max(0, racer.stunTimer - dt);
+  racer.knockbackTimer = Math.max(0, racer.knockbackTimer - dt);
   racer.invulnTimer = Math.max(0, racer.invulnTimer - dt);
   racer.stompSlowTimer = Math.max(0, racer.stompSlowTimer - dt);
 
-  const canThrust = jetpackHeld && racer.energy > 0 && racer.stunTimer <= 0;
+  const inKnockback = racer.knockbackTimer > 0;
+  const canThrust = !inKnockback && jetpackHeld && racer.energy > 0;
   racer.jetting = canThrust;
 
   if (canThrust) {
-    if (racer.y <= GROUND_Y + 0.08 && racer.vy < TAKEOFF_IMPULSE_VY) {
+    if (wasOnSurface && racer.vy < TAKEOFF_IMPULSE_VY) {
       // Snappy arcade jump impulse on takeoff so players immediately clear oncoming hurdles.
       racer.vy = TAKEOFF_IMPULSE_VY;
     } else {
@@ -111,18 +175,19 @@ export function stepRacerKinematics(racer: RacerState, jetpackHeld: boolean, dt:
     racer.energy = Math.max(0, racer.energy - ENERGY_DRAIN_PER_SEC * dt);
   } else {
     racer.vy -= GRAVITY * dt;
-    if (!jetpackHeld) {
-      const regenRate =
-        racer.y <= GROUND_Y + 0.01 ? ENERGY_REGEN_GROUND_PER_SEC : ENERGY_REGEN_AIR_PER_SEC;
+    if (!jetpackHeld || inKnockback) {
+      const regenRate = wasOnSurface ? ENERGY_REGEN_GROUND_PER_SEC : ENERGY_REGEN_AIR_PER_SEC;
       racer.energy = Math.min(1, racer.energy + regenRate * dt);
     }
   }
 
   racer.vy = clamp(racer.vy, MIN_VY, MAX_VY);
   racer.y += racer.vy * dt;
+  racer.onSurface = false;
 
   if (racer.y <= GROUND_Y) {
     racer.y = GROUND_Y;
+    racer.onSurface = true;
     if (racer.vy < 0) {
       racer.vy = 0;
     }
@@ -133,8 +198,110 @@ export function stepRacerKinematics(racer: RacerState, jetpackHeld: boolean, dt:
     }
   }
 
-  racer.vx = computeHorizontalVelocity(racer);
-  racer.x += racer.vx * dt;
+  racer.vx = computeHorizontalVelocity(racer, baseSpeedX);
+  racer.x = Math.max(0, racer.x + racer.vx * dt);
+
+  if (courseIndex === undefined) {
+    return null;
+  }
+
+  // Solid obstacle resolution (never disappears; ground pipes support top landing + front knockback).
+  const queryMinX = Math.min(prevX, racer.x) - RACER_HALF_W;
+  const queryMaxX = Math.max(prevX, racer.x) + RACER_HALF_W;
+  const hazards = courseIndex.queryHazards(queryMinX, queryMaxX, hazardsScratch);
+
+  let hitResult: SolidHazardHit | null = null;
+  for (let i = 0; i < hazards.length; i += 1) {
+    const hazard = hazards[i];
+    if (hazard === undefined) {
+      continue;
+    }
+
+    const hazardLeft = hazard.x;
+    const hazardRight = hazard.x + hazard.width;
+    const hazardBottom = hazard.y;
+    const hazardTop = hazard.y + hazard.height;
+    const racerMinX = racer.x - RACER_HALF_W;
+    const racerMaxX = racer.x + RACER_HALF_W;
+
+    if (hazard.kind === 'groundBarrier') {
+      // 1. Mario-style solid top landing: stand/run on top of pipes & stone blocks.
+      const overlapsTopX = racerMaxX > hazardLeft + 0.08 && racerMinX < hazardRight - 0.08;
+      if (
+        overlapsTopX &&
+        prevY >= hazardTop - HAZARD_TOP_SNAP_TOLERANCE &&
+        racer.y <= hazardTop &&
+        racer.vy <= 0
+      ) {
+        racer.y = hazardTop;
+        racer.vy = 0;
+        racer.onSurface = true;
+        continue;
+      }
+
+      // 2. Solid body collision (front knockback, or clean slide-off if dropping down the right edge).
+      const overlapsX =
+        racerMaxX > hazardLeft &&
+        racerMinX < hazardRight &&
+        Math.max(prevX, racer.x) + RACER_HALF_W > hazardLeft;
+      const overlapsY = racer.y < hazardTop - 0.15;
+      if (overlapsX && overlapsY) {
+        if (prevX - RACER_HALF_W >= hazardRight - 0.35) {
+          racer.x = hazardRight + RACER_HALF_W;
+          continue;
+        }
+
+        const inflictedDamage = racer.invulnTimer <= 0;
+        racer.x = Math.max(0, hazardLeft - RACER_HALF_W);
+        racer.vy = Math.max(racer.vy, KNOCKBACK_BOUNCE_VY);
+        racer.knockbackTimer = inflictedDamage
+          ? KNOCKBACK_DURATION_SEC
+          : Math.max(racer.knockbackTimer, KNOCKBACK_REPEAT_DURATION_SEC);
+        if (inflictedDamage) {
+          racer.stunTimer = STUN_DURATION_SEC;
+          racer.invulnTimer = INVULNERABLE_DURATION_SEC;
+          racer.boostTimer = 0;
+        }
+        racer.vx = KNOCKBACK_SPEED_X;
+        hitResult = { hazardId: hazard.id, kind: hazard.kind, inflictedDamage };
+        break;
+      }
+      continue;
+    }
+
+    // Solid aerial hazard: electric spiky block — solid on all sides and always pushes racer clear.
+    const overlapsAerialX = racerMaxX > hazardLeft + 0.08 && racerMinX < hazardRight - 0.08;
+    const overlapsAerialY =
+      racer.y < hazardTop - 0.08 && racer.y + RACER_HEIGHT > hazardBottom + 0.08;
+    if (overlapsAerialX && overlapsAerialY) {
+      const inflictedDamage = racer.invulnTimer <= 0;
+      if (prevY + RACER_HEIGHT <= hazardBottom + 0.45) {
+        racer.y = Math.max(GROUND_Y, hazardBottom - RACER_HEIGHT);
+        racer.vy = Math.min(racer.vy, AERIAL_KNOCKBACK_VY);
+      } else if (prevY >= hazardTop - 0.45) {
+        racer.y = Math.min(CEILING_Y - RACER_HEIGHT, hazardTop);
+        racer.vy = Math.max(racer.vy, KNOCKBACK_BOUNCE_VY);
+      } else if (prevX - RACER_HALF_W >= hazardRight - 0.35) {
+        racer.x = hazardRight + RACER_HALF_W;
+      } else {
+        racer.x = Math.max(0, hazardLeft - RACER_HALF_W);
+        racer.vy = Math.min(racer.vy, AERIAL_KNOCKBACK_VY);
+      }
+      racer.knockbackTimer = inflictedDamage
+        ? KNOCKBACK_DURATION_SEC
+        : Math.max(racer.knockbackTimer, KNOCKBACK_REPEAT_DURATION_SEC);
+      if (inflictedDamage) {
+        racer.stunTimer = STUN_DURATION_SEC;
+        racer.invulnTimer = INVULNERABLE_DURATION_SEC;
+        racer.boostTimer = 0;
+      }
+      racer.vx = KNOCKBACK_SPEED_X;
+      hitResult = { hazardId: hazard.id, kind: hazard.kind, inflictedDamage };
+      break;
+    }
+  }
+
+  return hitResult;
 }
 
 export function simulationEventToMessage(event: SimulationEvent): MatchEventMessage {
@@ -169,7 +336,15 @@ export function simulationEventToMessage(event: SimulationEvent): MatchEventMess
         eventType: MatchEventType.HAZARD_HIT,
         actorRacerId: event.racerId,
         targetId: event.hazardId,
-        value: 0,
+        value: event.coinsDropped,
+      };
+    case 'coinBoost':
+      return {
+        kind: 'matchEvent',
+        eventType: MatchEventType.COIN_BOOST,
+        actorRacerId: event.racerId,
+        targetId: event.totalStars,
+        value: Math.round(COIN_BOOST_DURATION_SEC * 1000),
       };
     case 'racerFinished':
       return {
@@ -189,12 +364,14 @@ export function simulationEventToMessage(event: SimulationEvent): MatchEventMess
 export interface MatchSimulationOptions {
   readonly courseSeed: number;
   readonly courseLengthM?: number;
+  readonly baseSpeedX?: number;
   readonly racers: readonly RacerSetup[];
 }
 
 export class MatchSimulation {
   public readonly course: CourseLayout;
   public readonly courseIndex: CourseIndex;
+  public readonly baseSpeedX: number;
   public readonly racers: RacerState[];
   private readonly racersById = new Map<number, RacerState>();
   private readonly collectedStarIds = new Set<number>();
@@ -208,6 +385,7 @@ export class MatchSimulation {
   private finishedCount = 0;
 
   public constructor(options: MatchSimulationOptions) {
+    this.baseSpeedX = options.baseSpeedX ?? BASE_SPEED_X;
     this.course = generateCourse(
       options.courseSeed,
       options.courseLengthM ?? DEFAULT_COURSE_LENGTH_M,
@@ -221,13 +399,18 @@ export class MatchSimulation {
         nickname: setup.nickname,
         x: 0,
         y: GROUND_Y,
-        vx: BASE_SPEED_X,
+        vx: this.baseSpeedX,
         vy: 0,
         energy: 1,
         stars: 0,
+        coinBoostProgress: 0,
+        stomps: 0,
+        hazardHits: 0,
         jetting: false,
+        onSurface: true,
         boostTimer: 0,
         stunTimer: 0,
+        knockbackTimer: 0,
         invulnTimer: 0,
         stompSlowTimer: 0,
         finished: false,
@@ -273,13 +456,32 @@ export class MatchSimulation {
         racer.lastProcessedInputSeq = input.inputSeq;
       }
 
-      stepRacerKinematics(racer, jetpackHeld, FIXED_DT);
+      const hazardHit = stepRacerKinematics(
+        racer,
+        jetpackHeld,
+        FIXED_DT,
+        this.baseSpeedX,
+        this.courseIndex,
+        this.hazardsScratch,
+      );
+
+      if (hazardHit !== null && hazardHit.inflictedDamage) {
+        const coinsDropped = Math.min(racer.stars, HAZARD_COIN_DROP);
+        racer.stars -= coinsDropped;
+        racer.hazardHits += 1;
+        events.push({
+          kind: 'hazardHit',
+          racerId: racer.racerId,
+          hazardId: hazardHit.hazardId,
+          coinsDropped,
+        });
+      }
 
       const minX = racer.x - RACER_HALF_W;
       const maxX = racer.x + RACER_HALF_W;
 
       // Boost pads (only trigger near ground).
-      if (racer.y <= GROUND_Y + 0.8) {
+      if (racer.y <= GROUND_Y + 0.8 && racer.knockbackTimer <= 0) {
         const pads = this.courseIndex.queryBoostPads(minX, maxX, this.padsScratch);
         for (const pad of pads) {
           const cooldownKey = ((racer.racerId & 0xffff) << 16) | (pad.id & 0xffff);
@@ -287,36 +489,13 @@ export class MatchSimulation {
           if (lastTick === undefined || this.currentTick - lastTick >= 20) {
             this.triggeredBoostPads.set(cooldownKey, this.currentTick);
             racer.boostTimer = Math.max(racer.boostTimer, BOOST_DURATION_SEC);
-            racer.vx = computeHorizontalVelocity(racer);
+            racer.vx = computeHorizontalVelocity(racer, this.baseSpeedX);
             events.push({ kind: 'boostPad', racerId: racer.racerId, boostPadId: pad.id });
           }
         }
       }
 
-      // Hazards (respect invulnerability frames + arcade-forgiving inset margin).
-      if (racer.invulnTimer <= 0) {
-        const hMinX = minX + HAZARD_HITBOX_MARGIN;
-        const hMaxX = maxX - HAZARD_HITBOX_MARGIN;
-        const hazards = this.courseIndex.queryHazards(hMinX, hMaxX, this.hazardsScratch);
-        for (const hazard of hazards) {
-          const overlapsX =
-            hMaxX > hazard.x + HAZARD_HITBOX_MARGIN &&
-            hMinX < hazard.x + hazard.width - HAZARD_HITBOX_MARGIN;
-          const overlapsY =
-            racer.y + HAZARD_HITBOX_MARGIN < hazard.y + hazard.height - HAZARD_HITBOX_MARGIN &&
-            racer.y + RACER_HEIGHT - HAZARD_HITBOX_MARGIN > hazard.y + HAZARD_HITBOX_MARGIN;
-          if (overlapsX && overlapsY) {
-            racer.stunTimer = STUN_DURATION_SEC;
-            racer.invulnTimer = INVULNERABLE_DURATION_SEC;
-            racer.boostTimer = 0;
-            racer.vx = computeHorizontalVelocity(racer);
-            events.push({ kind: 'hazardHit', racerId: racer.racerId, hazardId: hazard.id });
-            break;
-          }
-        }
-      }
-
-      // Stars (first racer to touch collects it).
+      // Coins / Stars (first racer to touch collects it -> restores energy + charges Coin Boost).
       const stars = this.courseIndex.queryStars(minX - 0.8, maxX + 0.8, this.starsScratch);
       for (const star of stars) {
         if (this.collectedStarIds.has(star.id)) {
@@ -329,12 +508,24 @@ export class MatchSimulation {
         if (dx * dx + dy * dy <= hitRadius * hitRadius) {
           this.collectedStarIds.add(star.id);
           racer.stars += 1;
+          racer.energy = Math.min(1, racer.energy + COIN_ENERGY_GAIN);
+          racer.coinBoostProgress += 1;
           events.push({
             kind: 'starCollected',
             racerId: racer.racerId,
             starId: star.id,
             totalStars: racer.stars,
           });
+          if (racer.coinBoostProgress >= COINS_PER_BOOST) {
+            racer.coinBoostProgress = 0;
+            racer.boostTimer = Math.max(racer.boostTimer, COIN_BOOST_DURATION_SEC);
+            racer.vx = computeHorizontalVelocity(racer, this.baseSpeedX);
+            events.push({
+              kind: 'coinBoost',
+              racerId: racer.racerId,
+              totalStars: racer.stars,
+            });
+          }
         }
       }
     }
@@ -359,10 +550,11 @@ export class MatchSimulation {
         if (horizontalOverlap && attacker.y >= headLow && attacker.y <= headHigh) {
           attacker.y = victim.y + RACER_HEIGHT;
           attacker.vy = STOMP_BOUNCE_VY;
+          attacker.stomps += 1;
           victim.stompSlowTimer = STOMP_SLOW_DURATION_SEC;
           victim.invulnTimer = STOMP_INVULN_DURATION_SEC;
           victim.boostTimer = 0;
-          victim.vx = computeHorizontalVelocity(victim);
+          victim.vx = computeHorizontalVelocity(victim, this.baseSpeedX);
           events.push({
             kind: 'stomp',
             attackerRacerId: attacker.racerId,
@@ -451,7 +643,9 @@ export class MatchSimulation {
         rank,
         finishTimeMs: racer.finished ? racer.finishTimeMs : this.currentElapsedMs,
         stars: racer.stars,
-        score: computeRacerScore(rank, racer.stars),
+        score: computeRacerScore(rank, racer.stars, racer.stomps, racer.hazardHits, racer.finished),
+        stomps: racer.stomps,
+        hazardHits: racer.hazardHits,
       };
     });
   }

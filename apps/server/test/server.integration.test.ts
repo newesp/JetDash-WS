@@ -3,6 +3,7 @@ import {
   MatchPhase,
   PacketFramer,
   ServerErrorCode,
+  SpeedPreset,
   encodePacket,
   type MatchSnapshotMessage,
   type ProtocolMessage,
@@ -322,6 +323,60 @@ describe('JetDash HTTP + WebSocket Server integration', () => {
       await publicPlayer.close();
     }
   }, 10_000);
+
+  it('separates public matchmaking by speed preset and scales course length to ~50s', async () => {
+    server = createJetDashServer({
+      port: 0,
+      silentLogs: true,
+      roomConfig: {
+        countdownMs: 300,
+      },
+    });
+    const { port } = await server.start();
+
+    const slowA = await connectClient(port);
+    const slowB = await connectClient(port);
+    const fastA = await connectClient(port);
+
+    try {
+      slowA.send({
+        kind: 'joinRoom',
+        nickname: '慢跑兔',
+        characterId: 0,
+        reconnectToken: '',
+        speedPreset: SpeedPreset.SLOW,
+      });
+      const wSlowA = await slowA.waitFor((m) => m.kind === 'welcome');
+      expect(wSlowA.speedPreset).toBe(SpeedPreset.SLOW);
+      expect(wSlowA.courseLengthM).toBe(900);
+
+      fastA.send({
+        kind: 'joinRoom',
+        nickname: '疾速狐',
+        characterId: 3,
+        reconnectToken: '',
+        speedPreset: SpeedPreset.FAST,
+      });
+      const wFastA = await fastA.waitFor((m) => m.kind === 'welcome');
+      expect(wFastA.speedPreset).toBe(SpeedPreset.FAST);
+      expect(wFastA.courseLengthM).toBe(1400);
+      expect(wFastA.roomId).not.toBe(wSlowA.roomId);
+
+      slowB.send({
+        kind: 'joinRoom',
+        nickname: '悠閒熊',
+        characterId: 1,
+        reconnectToken: '',
+        speedPreset: SpeedPreset.SLOW,
+      });
+      const wSlowB = await slowB.waitFor((m) => m.kind === 'welcome');
+      expect(wSlowB.roomId).toBe(wSlowA.roomId);
+    } finally {
+      await slowA.close();
+      await slowB.close();
+      await fastA.close();
+    }
+  });
 
   it('abandons an empty all-bot match after reconnect grace period expires', async () => {
     server = createJetDashServer({

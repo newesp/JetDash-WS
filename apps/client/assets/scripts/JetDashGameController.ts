@@ -18,7 +18,9 @@ import { LobbyView } from './ui/LobbyView';
 import { ResultView } from './ui/ResultView';
 import {
   BASE_SPEED_X,
+  COINS_PER_BOOST,
   ClientPredictor,
+  CourseIndex,
   DEFAULT_COURSE_LENGTH_M,
   FIXED_DT,
   SnapshotInterpolator,
@@ -26,13 +28,16 @@ import {
   type RacerState,
 } from './vendor/game-core/index';
 import {
+  DEFAULT_SPEED_PRESET,
   MatchEventType,
   MatchPhase,
   RacerFlag,
+  getSpeedPresetMetadata,
   type CharacterId,
   type MatchPhaseValue,
   type ProtocolMessage,
   type RacerProfile,
+  type SpeedPresetValue,
 } from './vendor/protocol/index';
 
 export interface SceneLayers {
@@ -80,10 +85,14 @@ export class JetDashGameController {
   private readonly resultView: ResultView;
   private readonly interpolator = new SnapshotInterpolator(140);
   private readonly touchStage: Node;
+  private readonly worldShakeLayers: readonly Node[];
 
   private phase: MatchPhaseValue = MatchPhase.WAITING;
   private localRacerId = 0;
   private courseLengthM = DEFAULT_COURSE_LENGTH_M;
+  private activeSpeedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET;
+  private activeBaseSpeedX = BASE_SPEED_X;
+  private activeCourseIndex: CourseIndex | null = null;
   private racerProfiles = new Map<number, RacerProfile>();
   private predictor: ClientPredictor | null = null;
   private jetpackHeld = false;
@@ -94,9 +103,12 @@ export class JetDashGameController {
   private countdownRemainingMs = 0;
   private lastCountdownSec = -1;
   private localStars = 0;
+  private coinBoostProgress = 0;
   private localFlags = 0;
   private starCombo = 0;
   private starComboTimer = 0;
+  private shakeTimer = 0;
+  private shakeIntensity = 0;
   private readonly renderStatesScratch: RacerRenderState[] = [];
   private readonly progressListScratch: HudRacerProgress[] = [];
   private readonly renderStatePool = new Map<number, MutableRacerRenderState>();
@@ -104,6 +116,7 @@ export class JetDashGameController {
 
   public constructor(layers: SceneLayers) {
     this.touchStage = layers.touchStage;
+    this.worldShakeLayers = [layers.background, layers.course, layers.racers, layers.particles];
     this.background = new BackgroundRenderer(layers.background);
     this.course = new CourseRenderer(layers.course);
     this.racerView = new RacerView(layers.racers, layers.particles);
@@ -121,21 +134,21 @@ export class JetDashGameController {
     this.lobbyView = new LobbyView(
       layers.lobby,
       {
-        onQuickMatchClick: (nickname, characterId) => {
+        onQuickMatchClick: (nickname, characterId, speedPreset) => {
           this.audio.unlock();
           updateBrowserRoomParam('');
-          this.network.joinRoom(nickname, characterId, '', '');
+          this.network.joinRoom(nickname, characterId, '', '', speedPreset);
           this.lobbyView.setVisible(false);
           this.hudView.setVisible(true);
           this.hudView.showBanner('配對中...', PALETTE.accentSky);
         },
-        onCreateFriendRoomClick: (nickname, characterId) => {
+        onCreateFriendRoomClick: (nickname, characterId, speedPreset) => {
           this.audio.unlock();
-          this.network.joinRoom(nickname, characterId, '', 'CREATE');
+          this.network.joinRoom(nickname, characterId, '', 'CREATE', speedPreset);
         },
-        onJoinFriendRoomClick: (nickname, characterId, roomCode) => {
+        onJoinFriendRoomClick: (nickname, characterId, roomCode, speedPreset) => {
           this.audio.unlock();
-          this.network.joinRoom(nickname, characterId, '', roomCode);
+          this.network.joinRoom(nickname, characterId, '', roomCode, speedPreset);
         },
         onStartPrivateMatchClick: () => {
           this.audio.unlock();
@@ -194,6 +207,8 @@ export class JetDashGameController {
         this.starCombo = 0;
       }
     }
+
+    this.updateCameraShake(safeDt);
 
     if (this.phase === MatchPhase.COUNTDOWN) {
       this.updateCountdown(safeDt);
@@ -295,6 +310,7 @@ export class JetDashGameController {
       localRenderEnergy,
       this.network.currentRttMs,
       this.progressListScratch,
+      this.coinBoostProgress,
     );
   }
 
@@ -419,15 +435,20 @@ export class JetDashGameController {
 
   private handleServerMessage(msg: ProtocolMessage): void {
     switch (msg.kind) {
-      case 'welcome':
+      case 'welcome': {
         this.localRacerId = msg.racerId;
         this.courseLengthM = msg.courseLengthM;
-        this.course.setCourse(generateCourse(msg.courseSeed, msg.courseLengthM));
+        this.applySpeedPreset(msg.speedPreset ?? DEFAULT_SPEED_PRESET);
+        const layout = generateCourse(msg.courseSeed, msg.courseLengthM);
+        this.activeCourseIndex = new CourseIndex(layout);
+        this.course.setCourse(layout);
         break;
+      }
 
       case 'roomState':
         this.phase = msg.phase;
         this.courseLengthM = msg.courseLengthM;
+        this.applySpeedPreset(msg.speedPreset ?? this.activeSpeedPreset);
         this.racerProfiles.clear();
         for (const profile of msg.racers) {
           this.racerProfiles.set(profile.racerId, profile);
@@ -442,9 +463,12 @@ export class JetDashGameController {
             msg.racers,
             this.localRacerId,
             msg.hostRacerId,
+            this.activeSpeedPreset,
           );
         } else if (msg.phase === MatchPhase.COUNTDOWN) {
-          this.course.setCourse(generateCourse(msg.courseSeed, msg.courseLengthM));
+          const layout = generateCourse(msg.courseSeed, msg.courseLengthM);
+          this.activeCourseIndex = new CourseIndex(layout);
+          this.course.setCourse(layout);
           this.lobbyView.setVisible(false);
           this.resultView.hide();
           this.hudView.setVisible(true);
@@ -466,9 +490,12 @@ export class JetDashGameController {
           this.lastCountdownSec = -1;
           this.countdownRemainingMs = 0;
           this.localStars = 0;
+          this.coinBoostProgress = 0;
           this.localFlags = 0;
           this.starCombo = 0;
           this.starComboTimer = 0;
+          this.shakeTimer = 0;
+          this.resetShakeOffset();
           this.inputSeq = 0;
           this.inputAccum = 0;
           this.interpolator.clear();
@@ -484,14 +511,15 @@ export class JetDashGameController {
         if (mine !== undefined) {
           this.localStars = mine.stars;
           this.localFlags =
-            mine.flags & (RacerFlag.BOOSTED | RacerFlag.STUNNED | RacerFlag.FINISHED);
+            mine.flags &
+            (RacerFlag.BOOSTED | RacerFlag.STUNNED | RacerFlag.FINISHED | RacerFlag.KNOCKBACK);
           this.predictor?.reconcile(mine, FIXED_DT);
         }
         break;
       }
 
       case 'matchEvent':
-        this.handleMatchEvent(msg.eventType, msg.actorRacerId, msg.targetId);
+        this.handleMatchEvent(msg.eventType, msg.actorRacerId, msg.targetId, msg.value);
         break;
 
       case 'matchResult':
@@ -516,16 +544,32 @@ export class JetDashGameController {
     }
   }
 
-  private handleMatchEvent(eventType: number, actorId: number, targetId: number): void {
+  private handleMatchEvent(
+    eventType: number,
+    actorId: number,
+    targetId: number,
+    value: number,
+  ): void {
     const pose = this.predictor?.pose;
     switch (eventType) {
       case MatchEventType.STAR_COLLECTED:
         this.course.markStarCollected(targetId);
         if (actorId === this.localRacerId && pose !== undefined) {
+          this.coinBoostProgress = (this.coinBoostProgress + 1) % COINS_PER_BOOST;
           this.starCombo = Math.min(8, this.starCombo + 1);
           this.starComboTimer = 1.1;
           this.audio.playStar(this.starCombo);
           this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.starGold, 6);
+        }
+        break;
+      case MatchEventType.COIN_BOOST:
+        if (actorId === this.localRacerId && pose !== undefined) {
+          this.coinBoostProgress = 0;
+          this.audio.playCoinBoost();
+          this.racerView.triggerSquash(actorId, 1.3);
+          this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.starGold, 8);
+          this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.boostPad, 6);
+          this.hudView.showBanner('COIN BOOST!', PALETTE.accentAmber, 0.85);
         }
         break;
       case MatchEventType.BOOST_PAD:
@@ -539,7 +583,7 @@ export class JetDashGameController {
         if (actorId === this.localRacerId) {
           this.audio.playStomp();
           this.racerView.triggerSquash(actorId, 1.28);
-          this.hudView.showBanner('STOMP!', PALETTE.accentPink, 0.7);
+          this.hudView.showBanner('STOMP! +100', PALETTE.accentPink, 0.75);
         } else if (targetId === this.localRacerId) {
           this.audio.playHazard();
           this.racerView.triggerSquash(targetId, 0.68);
@@ -548,11 +592,63 @@ export class JetDashGameController {
       case MatchEventType.HAZARD_HIT:
         if (actorId === this.localRacerId) {
           this.audio.playHazard();
-          this.racerView.triggerSquash(actorId, 0.72);
+          this.racerView.triggerSquash(actorId, 0.64);
+          this.triggerCameraShake(0.22, 11);
+          if (pose !== undefined) {
+            this.racerView.emitBurst(pose.x, pose.y, this.cameraX, PALETTE.accentRed, 9);
+            if (value > 0) {
+              this.racerView.emitBurst(
+                pose.x,
+                pose.y + 0.6,
+                this.cameraX,
+                PALETTE.starGold,
+                Math.min(10, value * 3),
+              );
+            }
+          }
+          this.hudView.showBanner(
+            value > 0 ? `撞到了！-${String(value)} ★` : 'BONK! 撞到障礙',
+            PALETTE.accentRed,
+            0.75,
+          );
         }
         break;
       default:
         break;
+    }
+  }
+
+  private applySpeedPreset(preset: SpeedPresetValue): void {
+    this.activeSpeedPreset = preset;
+    this.activeBaseSpeedX = getSpeedPresetMetadata(preset).baseSpeedX;
+  }
+
+  private triggerCameraShake(durationSec: number, intensityPx: number): void {
+    this.shakeTimer = Math.max(this.shakeTimer, durationSec);
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensityPx);
+  }
+
+  private updateCameraShake(dt: number): void {
+    if (this.shakeTimer <= 0) {
+      return;
+    }
+    this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.shakeTimer <= 0) {
+      this.resetShakeOffset();
+      return;
+    }
+    const mag = this.shakeIntensity * (this.shakeTimer / 0.22);
+    const sx = (Math.random() * 2 - 1) * mag;
+    const sy = (Math.random() * 2 - 1) * mag * 0.7;
+    for (let i = 0; i < this.worldShakeLayers.length; i += 1) {
+      this.worldShakeLayers[i]?.setPosition(sx, sy, 0);
+    }
+  }
+
+  private resetShakeOffset(): void {
+    this.shakeIntensity = 0;
+    for (let i = 0; i < this.worldShakeLayers.length; i += 1) {
+      this.worldShakeLayers[i]?.setPosition(0, 0, 0);
     }
   }
 
@@ -566,13 +662,18 @@ export class JetDashGameController {
       nickname: profile?.nickname ?? 'YOU',
       x: 0,
       y: 0,
-      vx: BASE_SPEED_X,
+      vx: this.activeBaseSpeedX,
       vy: 0,
       energy: 1,
       stars: 0,
+      coinBoostProgress: 0,
+      stomps: 0,
+      hazardHits: 0,
       jetting: false,
+      onSurface: true,
       boostTimer: 0,
       stunTimer: 0,
+      knockbackTimer: 0,
       invulnTimer: 0,
       stompSlowTimer: 0,
       finished: false,
@@ -580,7 +681,11 @@ export class JetDashGameController {
       rank: 0,
       lastProcessedInputSeq: 0,
     };
-    this.predictor = new ClientPredictor(initial);
+    this.predictor = new ClientPredictor(
+      initial,
+      this.activeBaseSpeedX,
+      this.activeCourseIndex ?? undefined,
+    );
   }
 
   private readonly onKeyDown = (event: EventKeyboard): void => {

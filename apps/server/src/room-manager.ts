@@ -1,9 +1,11 @@
 import { randomInt } from 'node:crypto';
 import {
+  DEFAULT_SPEED_PRESET,
   MatchPhase,
   ServerErrorCode,
   type CharacterId,
   type ServerErrorCodeValue,
+  type SpeedPresetValue,
 } from '@jetdash/protocol';
 import {
   DEFAULT_ROOM_CONFIG,
@@ -44,6 +46,7 @@ export class RoomManager {
   private readonly rooms = new Map<string, GameRoom>();
   private readonly roomsByCode = new Map<string, GameRoom>();
   private readonly config: GameRoomConfig;
+  private readonly courseLengthOverride: number | undefined;
   private readonly leaderboard: LeaderboardStore;
   private readonly logger: Logger;
   private nextRoomSeq = 1;
@@ -55,6 +58,7 @@ export class RoomManager {
   ) {
     this.leaderboard = leaderboard;
     this.logger = logger;
+    this.courseLengthOverride = config.courseLengthM;
     this.config = { ...DEFAULT_ROOM_CONFIG, ...config };
   }
 
@@ -64,6 +68,7 @@ export class RoomManager {
     characterId: CharacterId,
     reconnectToken: string,
     rawRoomCode = '',
+    speedPreset: SpeedPresetValue = DEFAULT_SPEED_PRESET,
   ): JoinRoomResult {
     this.pruneEmptyRooms();
 
@@ -85,7 +90,7 @@ export class RoomManager {
       let targetRoom: GameRoom | undefined;
       if (normalizedCode === 'CREATE') {
         const freshCode = this.generateUniqueRoomCode();
-        targetRoom = this.createRoom(freshCode);
+        targetRoom = this.createRoom(freshCode, speedPreset);
       } else {
         targetRoom = this.roomsByCode.get(normalizedCode);
         if (targetRoom !== undefined && !targetRoom.canAcceptNewPlayer) {
@@ -95,23 +100,23 @@ export class RoomManager {
             message: `房間 ${normalizedCode} 正在比賽中或已滿`,
           };
         }
-        targetRoom ??= this.createRoom(normalizedCode);
+        targetRoom ??= this.createRoom(normalizedCode, speedPreset);
       }
 
       const outcome = targetRoom.addPlayer(sink, nickname, characterId);
       return { ok: true, session: { room: targetRoom, ...outcome } };
     }
 
-    // Public Quick Match flow: never match into private friend rooms.
+    // Public Quick Match flow: match only into public rooms with the same speed preset.
     let targetRoom: GameRoom | undefined;
     for (const room of this.rooms.values()) {
-      if (!room.isPrivate && room.canAcceptNewPlayer) {
+      if (!room.isPrivate && room.canAcceptNewPlayer && room.speedPreset === speedPreset) {
         targetRoom = room;
         break;
       }
     }
 
-    targetRoom ??= this.createRoom('');
+    targetRoom ??= this.createRoom('', speedPreset);
 
     const outcome = targetRoom.addPlayer(sink, nickname, characterId);
     return { ok: true, session: { room: targetRoom, ...outcome } };
@@ -151,12 +156,21 @@ export class RoomManager {
     this.roomsByCode.clear();
   }
 
-  private createRoom(roomCode: string): GameRoom {
+  private createRoom(roomCode: string, speedPreset: SpeedPresetValue): GameRoom {
     const roomId = roomCode.length > 0 ? `priv-${roomCode}` : `room-${String(this.nextRoomSeq)}`;
     this.nextRoomSeq += 1;
-    const room = new GameRoom(roomId, this.config, this.leaderboard, this.logger, roomCode, () => {
-      this.pruneEmptyRooms();
-    });
+    const room = new GameRoom(
+      roomId,
+      this.config,
+      this.leaderboard,
+      this.logger,
+      roomCode,
+      () => {
+        this.pruneEmptyRooms();
+      },
+      speedPreset,
+      this.courseLengthOverride,
+    );
     this.rooms.set(roomId, room);
     if (roomCode.length > 0) {
       this.roomsByCode.set(roomCode, room);

@@ -50,14 +50,14 @@ export class CourseRenderer {
     const atlas = getProceduralAtlas();
 
     this.hazardPool = new NodePoolManager({
-      factory: () => this.createAtlasSprite('GroundBarrier', atlas.hazardGround, 56, 98, 0.5, 0),
+      factory: () => this.createAtlasSprite('GroundBarrier', atlas.hazardGround, 60, 104, 0.5, 0),
       initialSize: 12,
       maxSize: 28,
     });
 
     this.laserPool = new NodePoolManager({
       factory: () => {
-        const node = this.createAtlasSprite('AerialLaser', atlas.aerialLaser, 48, 112, 0.5, 0);
+        const node = this.createAtlasSprite('AerialLaser', atlas.aerialLaser, 52, 112, 0.5, 0);
         this.laserOpacityCache.set(node, node.addComponent(UIOpacity));
         return node;
       },
@@ -157,7 +157,9 @@ export class CourseRenderer {
       const sx = (star.x - cameraX) * WORLD_PX_PER_METER;
       const sy = TRACK_GROUND_OFFSET_Y + star.y * WORLD_PX_PER_METER + bob;
       node.setPosition(sx, sy, 0);
-      node.setRotationFromEuler(0, 0, Math.sin(this.elapsedSec * 2 + star.id) * 14);
+      // Mario-style horizontal coin glint spin instead of flat wobble.
+      const spinScaleX = 0.68 + 0.32 * Math.abs(Math.cos(this.elapsedSec * 3.4 + star.id));
+      node.setScale(spinScaleX, 1, 1);
     }
     this.releaseMissing(this.activeStars, this.starIdsScratch, this.starPool);
 
@@ -210,7 +212,9 @@ export class CourseRenderer {
         this.activeHazards.set(hazard.id, node);
       }
       node.setPosition(sx, sy, 0);
-      node.setScale(1, (hazard.height * WORLD_PX_PER_METER) / 92, 1);
+      const scaleX = (hazard.width * WORLD_PX_PER_METER) / 52;
+      const scaleY = (hazard.height * WORLD_PX_PER_METER) / 100;
+      node.setScale(scaleX, scaleY, 1);
       return;
     }
 
@@ -221,10 +225,12 @@ export class CourseRenderer {
       this.activeLasers.set(hazard.id, node);
     }
     node.setPosition(sx, sy, 0);
-    node.setScale(1, (hazard.height * WORLD_PX_PER_METER) / 108, 1);
+    const scaleX = (hazard.width * WORLD_PX_PER_METER) / 42;
+    const scaleY = (hazard.height * WORLD_PX_PER_METER) / 108;
+    node.setScale(scaleX, scaleY, 1);
     const opacity = this.laserOpacityCache.get(node);
     if (opacity !== undefined) {
-      opacity.opacity = Math.round(205 + Math.sin(this.elapsedSec * 12 + hazard.id) * 50);
+      opacity.opacity = Math.round(228 + Math.sin(this.elapsedSec * 14 + hazard.id) * 27);
     }
   }
 

@@ -229,9 +229,10 @@ export class RacerView {
       const screenX = (slot.displayX - cameraX) * WORLD_PX_PER_METER;
       const screenY = TRACK_GROUND_OFFSET_Y + slot.displayY * WORLD_PX_PER_METER;
       const jetting = (r.flags & RacerFlag.JETTING) !== 0;
-      const stunned = (r.flags & RacerFlag.STUNNED) !== 0;
+      const stunned = (r.flags & (RacerFlag.STUNNED | RacerFlag.KNOCKBACK)) !== 0;
       const boosted = (r.flags & RacerFlag.BOOSTED) !== 0;
-      const airborne = slot.displayY > 0.18;
+      const onPipePlatform = slot.displayY > 0.18 && !jetting && Math.abs(r.vy) < 0.15;
+      const airborne = slot.displayY > 0.18 && !onPipePlatform;
 
       if (slot.wasAirborne && !airborne) {
         slot.squash = 0.76;
