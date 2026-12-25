@@ -669,6 +669,8 @@ export class JetDashGameController {
       coinBoostProgress: 0,
       stomps: 0,
       hazardHits: 0,
+      lastHitHazardId: 0,
+      sameHazardHitCount: 0,
       jetting: false,
       onSurface: true,
       boostTimer: 0,

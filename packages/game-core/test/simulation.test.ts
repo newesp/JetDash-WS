@@ -128,14 +128,18 @@ describe('MatchSimulation & networking helpers', () => {
     expect(racer.stunTimer).toBeGreaterThan(0);
     expect(racer.stars).toBe(5 - HAZARD_COIN_DROP);
 
-    // Repeating contact during invulnTimer still blocks solidly without double-dropping coins.
+    // Repeating contact during invulnTimer still blocks solidly without double-dropping coins,
+    // and triggers anti-stuck bounce + energy refill on the 2nd hit on the same pipe.
     racer.knockbackTimer = 0;
+    racer.energy = 0.2;
     racer.x = groundHazard.x - RACER_HALF_W - 0.2;
     racer.y = 0;
     const hitEvents2 = sim.step(new Map([[1, { inputSeq: 3, jetpackHeld: false }]]));
     expect(hitEvents2.some((e) => e.kind === 'hazardHit')).toBe(false);
     expect(racer.x).toBeLessThanOrEqual(groundHazard.x - RACER_HALF_W + 0.001);
     expect(racer.stars).toBe(5 - HAZARD_COIN_DROP);
+    expect(racer.vy).toBeGreaterThanOrEqual(TAKEOFF_IMPULSE_VY);
+    expect(racer.energy).toBeGreaterThan(0.45);
 
     // Top landing on the solid pipe: racer stands safely on top without damage.
     racer.invulnTimer = 0;

@@ -1,5 +1,5 @@
-import { Node, Sprite, type SpriteFrame, UIOpacity, UITransform } from 'cc';
-import { TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER } from '../config';
+import { Node, Sprite, type SpriteFrame, UIOpacity, UITransform, view } from 'cc';
+import { DESIGN_WIDTH, TRACK_GROUND_OFFSET_Y, WORLD_PX_PER_METER } from '../config';
 import { NodePoolManager } from '../core/NodePoolManager';
 import {
   CourseIndex,
@@ -51,8 +51,8 @@ export class CourseRenderer {
 
     this.hazardPool = new NodePoolManager({
       factory: () => this.createAtlasSprite('GroundBarrier', atlas.hazardGround, 60, 104, 0.5, 0),
-      initialSize: 12,
-      maxSize: 28,
+      initialSize: 16,
+      maxSize: 40,
     });
 
     this.laserPool = new NodePoolManager({
@@ -61,20 +61,20 @@ export class CourseRenderer {
         this.laserOpacityCache.set(node, node.addComponent(UIOpacity));
         return node;
       },
-      initialSize: 10,
-      maxSize: 24,
+      initialSize: 12,
+      maxSize: 32,
     });
 
     this.boostPool = new NodePoolManager({
       factory: () => this.createAtlasSprite('BoostPad', atlas.boostPad, 150, 22, 0.5, 0.5),
-      initialSize: 6,
-      maxSize: 16,
+      initialSize: 8,
+      maxSize: 20,
     });
 
     this.starPool = new NodePoolManager({
       factory: () => this.createAtlasSprite('Star', atlas.star, 60, 60, 0.5, 0.5),
-      initialSize: 28,
-      maxSize: 64,
+      initialSize: 36,
+      maxSize: 96,
     });
 
     this.finishArch = this.createAtlasSprite('FinishArch', atlas.finishArch, 128, 348, 0.5, 0);
@@ -104,8 +104,10 @@ export class CourseRenderer {
     }
     this.elapsedSec += dt;
 
-    const minX = cameraX - 8;
-    const maxX = cameraX + 48;
+    const visibleHalfW = Math.max(DESIGN_WIDTH, view.getVisibleSize().width) * 0.5;
+    const halfVisibleM = visibleHalfW / WORLD_PX_PER_METER;
+    const minX = cameraX - halfVisibleM - 6;
+    const maxX = cameraX + halfVisibleM + 10;
 
     // 1. Boost pads
     const visiblePads = this.courseIndex.queryBoostPads(minX, maxX, this.visiblePadsScratch);
@@ -165,7 +167,8 @@ export class CourseRenderer {
 
     // 4. Finish arch
     const finishScreenX = (this.courseIndex.layout.lengthM - cameraX) * WORLD_PX_PER_METER;
-    this.finishArch.active = finishScreenX > -200 && finishScreenX < 1800;
+    this.finishArch.active =
+      finishScreenX > -visibleHalfW - 180 && finishScreenX < visibleHalfW + 180;
     this.finishArch.setPosition(finishScreenX, TRACK_GROUND_OFFSET_Y, 0);
   }
 

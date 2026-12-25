@@ -53,11 +53,24 @@ export class BotController {
 
     if (upcomingHazard !== undefined) {
       if (upcomingHazard.kind === 'groundBarrier') {
-        const targetY = upcomingHazard.height + 1.4;
+        const distToHazard = upcomingHazard.x - racer.x;
+        const clearance = distToHazard < 8 ? 2.1 : 1.7;
+        const targetY = upcomingHazard.height + clearance;
         return racer.y < targetY;
       }
       // Stay comfortably beneath aerial lasers.
       return racer.y < 1.0 && racer.vy < -3 && racer.energy > 0.45;
+    }
+
+    // Reserve energy if another ground pipe is approaching soon so the bot never runs dry in front of it.
+    const distantHazards = courseIndex.queryHazards(
+      racer.x + profile.lookaheadM,
+      racer.x + profile.lookaheadM + 18,
+      this.hazardsScratch,
+    );
+    const hasUpcomingPipe = distantHazards.some((h) => h.kind === 'groundBarrier');
+    if (hasUpcomingPipe && racer.energy < 0.45) {
+      return false;
     }
 
     const stars = courseIndex.queryStars(racer.x + 2, racer.x + 18, this.starsScratch);

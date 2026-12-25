@@ -39,6 +39,8 @@ export interface GameRoomConfig {
   readonly courseLengthM: number;
   readonly reconnectGraceMs: number;
   readonly matchMaxDurationMs: number;
+  readonly postFirstFinisherGraceMs: number;
+  readonly postAllHumansFinishedGraceMs: number;
   readonly tickRate: number;
 }
 
@@ -48,6 +50,8 @@ export const DEFAULT_ROOM_CONFIG: GameRoomConfig = {
   courseLengthM: DEFAULT_COURSE_LENGTH_M,
   reconnectGraceMs: 10_000,
   matchMaxDurationMs: 90_000,
+  postFirstFinisherGraceMs: 12_000,
+  postAllHumansFinishedGraceMs: 2_500,
   tickRate: FIXED_TICK_RATE,
 };
 
@@ -94,6 +98,8 @@ export class GameRoom {
   private tickInterval: NodeJS.Timeout | undefined;
   private simulation: MatchSimulation | undefined;
   private botController: BotController | undefined;
+  private firstFinishElapsedMs: number | null = null;
+  private allHumansFinishElapsedMs: number | null = null;
   private destroyed = false;
 
   public constructor(
@@ -362,6 +368,8 @@ export class GameRoom {
 
     this.simulation = undefined;
     this.botController = undefined;
+    this.firstFinishElapsedMs = null;
+    this.allHumansFinishElapsedMs = null;
     this.courseSeed = randomInt(1, 0x7fffffff);
     if (this.isPrivate) {
       if (!this.participants.has(this.hostRacerId)) {
@@ -473,6 +481,8 @@ export class GameRoom {
       racers: setups,
     });
     this.botController = new BotController(this.courseSeed ^ 0x9e3779b9);
+    this.firstFinishElapsedMs = null;
+    this.allHumansFinishElapsedMs = null;
     this.phase = MatchPhase.RACING;
     this.countdownEndsAtMs = 0;
 
@@ -525,7 +535,26 @@ export class GameRoom {
 
     this.broadcast(sim.toSnapshot());
 
-    if (sim.allFinished || sim.elapsedMs >= this.config.matchMaxDurationMs) {
+    if (this.firstFinishElapsedMs === null && sim.hasAnyFinisher) {
+      this.firstFinishElapsedMs = sim.elapsedMs;
+    }
+    if (this.allHumansFinishElapsedMs === null && sim.allHumansFinished) {
+      this.allHumansFinishElapsedMs = sim.elapsedMs;
+    }
+
+    const firstFinisherGraceExpired =
+      this.firstFinishElapsedMs !== null &&
+      sim.elapsedMs - this.firstFinishElapsedMs >= this.config.postFirstFinisherGraceMs;
+    const allHumansGraceExpired =
+      this.allHumansFinishElapsedMs !== null &&
+      sim.elapsedMs - this.allHumansFinishElapsedMs >= this.config.postAllHumansFinishedGraceMs;
+
+    if (
+      sim.allFinished ||
+      sim.elapsedMs >= this.config.matchMaxDurationMs ||
+      firstFinisherGraceExpired ||
+      allHumansGraceExpired
+    ) {
       this.finishMatch(sim);
     }
   }

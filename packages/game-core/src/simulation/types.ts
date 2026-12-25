@@ -26,6 +26,8 @@ export interface RacerState {
   coinBoostProgress: number;
   stomps: number;
   hazardHits: number;
+  lastHitHazardId: number;
+  sameHazardHitCount: number;
   jetting: boolean;
   onSurface: boolean;
   boostTimer: number;

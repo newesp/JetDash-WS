@@ -252,8 +252,18 @@ export function stepRacerKinematics(
         }
 
         const inflictedDamage = racer.invulnTimer <= 0;
+        if (racer.lastHitHazardId === hazard.id) {
+          racer.sameHazardHitCount += 1;
+        } else {
+          racer.lastHitHazardId = hazard.id;
+          racer.sameHazardHitCount = 1;
+        }
+        const antiStuckAssist = racer.sameHazardHitCount >= 2;
         racer.x = Math.max(0, hazardLeft - RACER_HALF_W);
-        racer.vy = Math.max(racer.vy, KNOCKBACK_BOUNCE_VY);
+        racer.vy = Math.max(racer.vy, antiStuckAssist ? TAKEOFF_IMPULSE_VY : KNOCKBACK_BOUNCE_VY);
+        if (antiStuckAssist) {
+          racer.energy = Math.min(1, racer.energy + 0.3);
+        }
         racer.knockbackTimer = inflictedDamage
           ? KNOCKBACK_DURATION_SEC
           : Math.max(racer.knockbackTimer, KNOCKBACK_REPEAT_DURATION_SEC);
@@ -406,6 +416,8 @@ export class MatchSimulation {
         coinBoostProgress: 0,
         stomps: 0,
         hazardHits: 0,
+        lastHitHazardId: 0,
+        sameHazardHitCount: 0,
         jetting: false,
         onSurface: true,
         boostTimer: 0,
@@ -433,6 +445,24 @@ export class MatchSimulation {
 
   public get allFinished(): boolean {
     return this.racers.length > 0 && this.finishedCount === this.racers.length;
+  }
+
+  public get hasAnyFinisher(): boolean {
+    return this.finishedCount > 0;
+  }
+
+  public get allHumansFinished(): boolean {
+    let hasHuman = false;
+    for (let i = 0; i < this.racers.length; i += 1) {
+      const r = this.racers[i];
+      if (r !== undefined && !r.isBot) {
+        hasHuman = true;
+        if (!r.finished) {
+          return false;
+        }
+      }
+    }
+    return hasHuman;
   }
 
   public getRacer(racerId: number): RacerState | undefined {

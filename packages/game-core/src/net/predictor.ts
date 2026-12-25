@@ -45,6 +45,8 @@ function copyState(src: RacerState, dst: RacerState): void {
   dst.coinBoostProgress = src.coinBoostProgress;
   dst.stomps = src.stomps;
   dst.hazardHits = src.hazardHits;
+  dst.lastHitHazardId = src.lastHitHazardId;
+  dst.sameHazardHitCount = src.sameHazardHitCount;
   dst.jetting = src.jetting;
   dst.onSurface = src.onSurface;
   dst.boostTimer = src.boostTimer;
