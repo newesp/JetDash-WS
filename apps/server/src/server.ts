@@ -77,8 +77,10 @@ export function createJetDashServer(options: JetDashServerOptions = {}): JetDash
     const requestUrl = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'GET' && requestUrl.pathname === '/health') {
       const stats = roomManager.getStats();
+      const rawCommit = process.env['RENDER_GIT_COMMIT'] ?? process.env['GIT_COMMIT'] ?? 'local';
       sendJson(res, 200, {
         status: 'ok',
+        commit: rawCommit.slice(0, 7),
         uptimeSec: Math.floor(process.uptime()),
         activeRooms: stats.activeRooms,
         connectedPlayers: stats.connectedPlayers,

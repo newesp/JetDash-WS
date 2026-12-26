@@ -298,7 +298,12 @@ export class JetDashGameController {
 
     this.background.update(this.cameraX);
     this.course.update(this.cameraX, safeDt);
-    this.racerView.updateRacers(this.renderStatesScratch, this.cameraX, safeDt);
+    this.racerView.updateRacers(
+      this.renderStatesScratch,
+      this.cameraX,
+      safeDt,
+      this.predictor?.openingShieldRemainingSec ?? 0,
+    );
 
     // O(N) rank computation (zero array clone/sort allocations per frame).
     let rank = 1;
@@ -512,7 +517,7 @@ export class JetDashGameController {
           this.initPredictor();
           this.hudView.resetMatchHints();
           this.audio.playCountdown(true);
-          this.hudView.showBanner('GO!', PALETTE.accentMint, 0.85);
+          this.hudView.showBanner('GO! 無敵 3s', PALETTE.accentMint, 0.95);
         }
         break;
 
@@ -524,7 +529,7 @@ export class JetDashGameController {
           this.localFlags =
             mine.flags &
             (RacerFlag.BOOSTED | RacerFlag.STUNNED | RacerFlag.FINISHED | RacerFlag.KNOCKBACK);
-          this.predictor?.reconcile(mine, FIXED_DT);
+          this.predictor?.reconcile(mine, FIXED_DT, msg.elapsedMs);
         }
         break;
       }

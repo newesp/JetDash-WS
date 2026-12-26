@@ -144,6 +144,7 @@ export function stepRacerKinematics(
   baseSpeedX = BASE_SPEED_X,
   courseIndex?: CourseIndex,
   hazardsScratch?: HazardEntity[],
+  openingShieldActive = false,
 ): SolidHazardHit | null {
   if (racer.finished) {
     racer.jetting = false;
@@ -241,6 +242,9 @@ export function stepRacerKinematics(
       }
 
       // 2. Solid body collision (front knockback, or clean slide-off if dropping down the right edge).
+      if (openingShieldActive) {
+        continue;
+      }
       const overlapsX =
         racerMaxX > hazardLeft &&
         racerMinX < hazardRight &&
@@ -281,6 +285,9 @@ export function stepRacerKinematics(
     }
 
     // Solid aerial hazard: electric spiky block — solid on all sides and always pushes racer clear.
+    if (openingShieldActive) {
+      continue;
+    }
     const overlapsAerialX = racerMaxX > hazardLeft + 0.08 && racerMinX < hazardRight - 0.08;
     const overlapsAerialY =
       racer.y < hazardTop - 0.08 && racer.y + RACER_HEIGHT > hazardBottom + 0.08;
@@ -474,6 +481,7 @@ export class MatchSimulation {
     const events: SimulationEvent[] = [];
     this.currentTick += 1;
     this.currentElapsedMs += FIXED_DT_MS;
+    const openingShieldActive = this.currentElapsedMs <= START_INVULNERABLE_DURATION_SEC * 1000;
 
     // 1. Advance kinematics and check course interactions.
     for (const racer of this.racers) {
@@ -494,6 +502,7 @@ export class MatchSimulation {
         this.baseSpeedX,
         this.courseIndex,
         this.hazardsScratch,
+        openingShieldActive,
       );
 
       if (hazardHit !== null && hazardHit.inflictedDamage) {
@@ -561,37 +570,39 @@ export class MatchSimulation {
       }
     }
 
-    // 2. Pairwise Stomp checks across active racers.
-    for (let i = 0; i < this.racers.length; i += 1) {
-      const attacker = this.racers[i];
-      if (attacker === undefined || attacker.finished || attacker.vy > STOMP_MIN_FALL_VY) {
-        continue;
-      }
-      for (let j = 0; j < this.racers.length; j += 1) {
-        if (i === j) {
+    // 2. Pairwise Stomp checks across active racers (disabled during opening 3s shield).
+    if (!openingShieldActive) {
+      for (let i = 0; i < this.racers.length; i += 1) {
+        const attacker = this.racers[i];
+        if (attacker === undefined || attacker.finished || attacker.vy > STOMP_MIN_FALL_VY) {
           continue;
         }
-        const victim = this.racers[j];
-        if (victim === undefined || victim.finished || victim.invulnTimer > 0) {
-          continue;
-        }
-        const horizontalOverlap = Math.abs(attacker.x - victim.x) <= RACER_HALF_W * 1.8;
-        const headLow = victim.y + RACER_HEIGHT * 0.55;
-        const headHigh = victim.y + RACER_HEIGHT * 1.15;
-        if (horizontalOverlap && attacker.y >= headLow && attacker.y <= headHigh) {
-          attacker.y = victim.y + RACER_HEIGHT;
-          attacker.vy = STOMP_BOUNCE_VY;
-          attacker.stomps += 1;
-          victim.stompSlowTimer = STOMP_SLOW_DURATION_SEC;
-          victim.invulnTimer = STOMP_INVULN_DURATION_SEC;
-          victim.boostTimer = 0;
-          victim.vx = computeHorizontalVelocity(victim, this.baseSpeedX);
-          events.push({
-            kind: 'stomp',
-            attackerRacerId: attacker.racerId,
-            victimRacerId: victim.racerId,
-          });
-          break;
+        for (let j = 0; j < this.racers.length; j += 1) {
+          if (i === j) {
+            continue;
+          }
+          const victim = this.racers[j];
+          if (victim === undefined || victim.finished || victim.invulnTimer > 0) {
+            continue;
+          }
+          const horizontalOverlap = Math.abs(attacker.x - victim.x) <= RACER_HALF_W * 1.8;
+          const headLow = victim.y + RACER_HEIGHT * 0.55;
+          const headHigh = victim.y + RACER_HEIGHT * 1.15;
+          if (horizontalOverlap && attacker.y >= headLow && attacker.y <= headHigh) {
+            attacker.y = victim.y + RACER_HEIGHT;
+            attacker.vy = STOMP_BOUNCE_VY;
+            attacker.stomps += 1;
+            victim.stompSlowTimer = STOMP_SLOW_DURATION_SEC;
+            victim.invulnTimer = STOMP_INVULN_DURATION_SEC;
+            victim.boostTimer = 0;
+            victim.vx = computeHorizontalVelocity(victim, this.baseSpeedX);
+            events.push({
+              kind: 'stomp',
+              attackerRacerId: attacker.racerId,
+              victimRacerId: victim.racerId,
+            });
+            break;
+          }
         }
       }
     }

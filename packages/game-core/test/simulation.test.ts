@@ -103,10 +103,28 @@ describe('MatchSimulation & networking helpers', () => {
       return;
     }
 
+    // During opening 3s shield, obstacles do NOT knock back or damage the racer.
+    racer.stars = 5;
+    racer.x = groundHazard.x - RACER_HALF_W - 0.3;
+    racer.y = 0;
+    const shieldEvents = sim.step(new Map([[1, { inputSeq: 1, jetpackHeld: false }]]));
+    expect(shieldEvents.some((e) => e.kind === 'hazardHit')).toBe(false);
+    expect(racer.vx).toBeGreaterThan(0);
+    expect(racer.knockbackTimer).toBe(0);
+    expect(racer.stars).toBe(5);
+
+    // Advance past the 3s opening shield.
+    while (sim.elapsedMs <= START_INVULNERABLE_DURATION_SEC * 1000) {
+      sim.step(new Map());
+    }
+
     // Place right before a boost pad.
+    racer.invulnTimer = 0;
+    racer.boostTimer = 0;
+    racer.knockbackTimer = 0;
     racer.x = pad.x - BASE_SPEED_X * FIXED_DT + 0.5;
     racer.y = 0;
-    const boostEvents = sim.step(new Map([[1, { inputSeq: 1, jetpackHeld: false }]]));
+    const boostEvents = sim.step(new Map([[1, { inputSeq: 2, jetpackHeld: false }]]));
     expect(boostEvents.some((e) => e.kind === 'boostPad')).toBe(true);
     expect(racer.vx).toBeGreaterThan(BASE_SPEED_X);
 
@@ -117,7 +135,7 @@ describe('MatchSimulation & networking helpers', () => {
     racer.stars = 5;
     racer.x = groundHazard.x - RACER_HALF_W - 0.3;
     racer.y = 0;
-    const hitEvents1 = sim.step(new Map([[1, { inputSeq: 2, jetpackHeld: false }]]));
+    const hitEvents1 = sim.step(new Map([[1, { inputSeq: 3, jetpackHeld: false }]]));
     const hazardHitEvent = hitEvents1.find((e) => e.kind === 'hazardHit');
     expect(hazardHitEvent).toBeDefined();
     if (hazardHitEvent?.kind === 'hazardHit') {
@@ -135,7 +153,7 @@ describe('MatchSimulation & networking helpers', () => {
     racer.energy = 0.2;
     racer.x = groundHazard.x - RACER_HALF_W - 0.2;
     racer.y = 0;
-    const hitEvents2 = sim.step(new Map([[1, { inputSeq: 3, jetpackHeld: false }]]));
+    const hitEvents2 = sim.step(new Map([[1, { inputSeq: 4, jetpackHeld: false }]]));
     expect(hitEvents2.some((e) => e.kind === 'hazardHit')).toBe(false);
     expect(racer.x).toBeLessThanOrEqual(groundHazard.x - RACER_HALF_W + 0.001);
     expect(racer.stars).toBe(5 - HAZARD_COIN_DROP);
@@ -149,7 +167,7 @@ describe('MatchSimulation & networking helpers', () => {
     racer.x = groundHazard.x + groundHazard.width * 0.5 - BASE_SPEED_X * FIXED_DT * 0.5;
     racer.y = groundHazard.height + 0.05;
     racer.vy = -4;
-    const landEvents = sim.step(new Map([[1, { inputSeq: 4, jetpackHeld: false }]]));
+    const landEvents = sim.step(new Map([[1, { inputSeq: 5, jetpackHeld: false }]]));
     expect(landEvents.some((e) => e.kind === 'hazardHit')).toBe(false);
     expect(racer.y).toBeCloseTo(groundHazard.height, 4);
     expect(racer.vy).toBe(0);
@@ -259,6 +277,9 @@ describe('MatchSimulation & networking helpers', () => {
     expect(victim.stompSlowTimer).toBe(0);
 
     // After the 3s spawn protection expires, stomp triggers normally.
+    while (sim.elapsedMs <= START_INVULNERABLE_DURATION_SEC * 1000) {
+      sim.step(new Map());
+    }
     victim.invulnTimer = 0;
     victim.x = 20;
     victim.y = 0;
@@ -431,6 +452,46 @@ describe('MatchSimulation & networking helpers', () => {
       convergedX = predictor.sampleRenderPose(1, 0.016).x;
     }
     expect(Math.abs(convergedX - serverBehindX)).toBeLessThan(1.5);
+  });
+
+  it('keeps opening 3s shield aligned with server elapsedMs across repeated high-RTT reconciles', () => {
+    const sim = new MatchSimulation({
+      courseSeed: 42,
+      courseLengthM: 1400,
+      racers: [twoRacers[0]],
+    });
+    const baseState = sim.racers[0];
+    expect(baseState).toBeDefined();
+    if (baseState === undefined) {
+      return;
+    }
+
+    const predictor = new ClientPredictor(baseState, BASE_SPEED_X, sim.courseIndex);
+    for (let seq = 1; seq <= 12; seq += 1) {
+      predictor.applyInput({ inputSeq: seq, jetpackHeld: false });
+    }
+
+    // Reconcile 10 consecutive snapshots at ~0.5s server elapsedMs with ~10 unacked inputs.
+    for (let snap = 1; snap <= 10; snap += 1) {
+      predictor.reconcile(
+        {
+          racerId: 1,
+          lastProcessedInputSeq: 2,
+          x: snap * 1.4,
+          y: 0,
+          vx: BASE_SPEED_X,
+          vy: 0,
+          energy: 1,
+          stars: 0,
+          flags: 0,
+        },
+        FIXED_DT,
+        snap * 50,
+      );
+    }
+
+    // At 500ms server elapsedMs + 10 pending ticks (500ms), ~2.0s of opening shield must remain.
+    expect(predictor.openingShieldRemainingSec).toBeCloseTo(2.0, 2);
   });
 
   it('reuses caller-supplied output arrays cleanly in CourseIndex range queries', () => {

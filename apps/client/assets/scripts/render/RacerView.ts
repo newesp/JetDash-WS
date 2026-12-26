@@ -24,6 +24,8 @@ interface RacerVisualSlot {
   readonly sprite: Sprite;
   readonly fallback: Node;
   readonly shadow: Node;
+  readonly shield: Node;
+  readonly shieldOpacity: UIOpacity;
   readonly opacity: UIOpacity;
   squash: number;
   wasAirborne: boolean;
@@ -61,6 +63,7 @@ function clamp(val: number, min: number, max: number): number {
  */
 export class RacerView {
   private readonly shadowLayer: Node;
+  private readonly shieldLayer: Node;
   private readonly spriteLayer: Node;
   private readonly particleContainer: Node;
   private readonly youTagBg: Node;
@@ -83,6 +86,10 @@ export class RacerView {
     this.shadowLayer = new Node('ShadowLayer');
     this.shadowLayer.layer = racerLayer.layer;
     racerLayer.addChild(this.shadowLayer);
+
+    this.shieldLayer = new Node('ShieldLayer');
+    this.shieldLayer.layer = racerLayer.layer;
+    racerLayer.addChild(this.shieldLayer);
 
     this.spriteLayer = new Node('RacerSpriteLayer');
     this.spriteLayer.layer = racerLayer.layer;
@@ -191,7 +198,12 @@ export class RacerView {
     }
   }
 
-  public updateRacers(racers: readonly RacerRenderState[], cameraX: number, dt: number): void {
+  public updateRacers(
+    racers: readonly RacerRenderState[],
+    cameraX: number,
+    dt: number,
+    openingShieldRemainingSec = 0,
+  ): void {
     this.timeSec += dt;
     this.activeIdsScratch.clear();
     let localTagVisible = false;
@@ -302,6 +314,17 @@ export class RacerView {
 
       slot.opacity.opacity = stunned && Math.floor(this.timeSec * 18) % 2 === 0 ? 135 : 255;
 
+      if (openingShieldRemainingSec > 0) {
+        slot.shield.active = true;
+        slot.shield.setPosition(screenX, worldScreenY + 42, 0);
+        const pulse = 1 + Math.sin(this.timeSec * 10 + r.racerId) * 0.06;
+        slot.shield.setScale(pulse, pulse, 1);
+        const expiring = openingShieldRemainingSec < 0.7;
+        slot.shieldOpacity.opacity = expiring && Math.floor(this.timeSec * 16) % 2 === 0 ? 42 : 108;
+      } else if (slot.shield.active) {
+        slot.shield.active = false;
+      }
+
       if (r.isLocal) {
         localTagVisible = true;
         const tagY = worldScreenY + 104;
@@ -333,6 +356,7 @@ export class RacerView {
     for (const [id, slot] of this.slots) {
       if (!this.activeIdsScratch.has(id)) {
         slot.shadow.destroy();
+        slot.shield.destroy();
         slot.spriteHolder.destroy();
         this.slots.delete(id);
       }
@@ -344,6 +368,7 @@ export class RacerView {
   public clear(): void {
     for (const slot of this.slots.values()) {
       slot.shadow.destroy();
+      slot.shield.destroy();
       slot.spriteHolder.destroy();
     }
     this.slots.clear();
@@ -431,6 +456,18 @@ export class RacerView {
     shadowSprite.color = hexColor(PALETTE.inkDark, 56);
     this.shadowLayer.addChild(shadow);
 
+    const shield = new Node(`Shield_${String(r.racerId)}`);
+    shield.layer = this.shieldLayer.layer;
+    shield.addComponent(UITransform).setContentSize(112, 112);
+    const shieldOpacity = shield.addComponent(UIOpacity);
+    shieldOpacity.opacity = 108;
+    const shieldSprite = shield.addComponent(Sprite);
+    shieldSprite.sizeMode = Sprite.SizeMode.CUSTOM;
+    shieldSprite.spriteFrame = atlas.circle;
+    shieldSprite.color = hexColor(PALETTE.accentSky);
+    shield.active = false;
+    this.shieldLayer.addChild(shield);
+
     const spriteHolder = new Node(`Racer_${String(r.racerId)}`);
     spriteHolder.layer = this.spriteLayer.layer;
     const opacity = spriteHolder.addComponent(UIOpacity);
@@ -461,6 +498,8 @@ export class RacerView {
       sprite,
       fallback,
       shadow,
+      shield,
+      shieldOpacity,
       opacity,
       squash: 1,
       wasAirborne: false,

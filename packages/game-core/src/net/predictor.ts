@@ -5,6 +5,7 @@ import {
   FIXED_DT,
   INVULNERABLE_DURATION_SEC,
   KNOCKBACK_DURATION_SEC,
+  START_INVULNERABLE_DURATION_SEC,
   STUN_DURATION_SEC,
 } from '../constants.js';
 import type { CourseIndex } from '../course/course-index.js';
@@ -74,6 +75,7 @@ export class ClientPredictor {
   private readonly baseSpeedX: number;
   private readonly courseIndex: CourseIndex | undefined;
   private readonly hazardsScratch: HazardEntity[] = [];
+  private elapsedSec = 0;
   private visualOffsetX = 0;
   private visualOffsetY = 0;
 
@@ -101,6 +103,10 @@ export class ClientPredictor {
     return this.pendingInputs.length;
   }
 
+  public get openingShieldRemainingSec(): number {
+    return Math.max(0, START_INVULNERABLE_DURATION_SEC - this.elapsedSec);
+  }
+
   public get pose(): PredictedRacerPose {
     this.poseScratch.x = this.state.x;
     this.poseScratch.y = this.state.y;
@@ -114,6 +120,7 @@ export class ClientPredictor {
   public applyInput(input: RacerInput, dt = FIXED_DT): PredictedRacerPose {
     copyState(this.state, this.prevState);
     this.pendingInputs.push(input);
+    this.elapsedSec += dt;
     this.state.lastProcessedInputSeq = input.inputSeq;
     stepRacerKinematics(
       this.state,
@@ -122,11 +129,16 @@ export class ClientPredictor {
       this.baseSpeedX,
       this.courseIndex,
       this.hazardsScratch,
+      this.elapsedSec <= START_INVULNERABLE_DURATION_SEC,
     );
     return this.pose;
   }
 
-  public reconcile(authoritative: RacerSnapshot, dt = FIXED_DT): PredictedRacerPose {
+  public reconcile(
+    authoritative: RacerSnapshot,
+    dt = FIXED_DT,
+    snapshotElapsedMs?: number,
+  ): PredictedRacerPose {
     const oldX = this.state.x;
     const oldY = this.state.y;
 
@@ -141,6 +153,10 @@ export class ClientPredictor {
     }
     if (ackCount > 0) {
       this.pendingInputs.splice(0, ackCount);
+    }
+
+    if (snapshotElapsedMs !== undefined) {
+      this.elapsedSec = Math.max(0, snapshotElapsedMs / 1000);
     }
 
     this.state.x = authoritative.x;
@@ -164,8 +180,15 @@ export class ClientPredictor {
     this.state.knockbackTimer = isKnockback
       ? Math.max(this.state.knockbackTimer, KNOCKBACK_DURATION_SEC * 0.5)
       : 0;
+    const openingShieldLeft = Math.max(0, START_INVULNERABLE_DURATION_SEC - this.elapsedSec);
     if (isKnockback || isStunned) {
-      this.state.invulnTimer = Math.max(this.state.invulnTimer, INVULNERABLE_DURATION_SEC * 0.5);
+      this.state.invulnTimer = Math.max(
+        openingShieldLeft,
+        this.state.invulnTimer,
+        INVULNERABLE_DURATION_SEC * 0.5,
+      );
+    } else {
+      this.state.invulnTimer = openingShieldLeft;
     }
     this.state.onSurface =
       authoritative.y <= 0.08 || (authoritative.vy === 0 && authoritative.y > 0);
@@ -176,6 +199,7 @@ export class ClientPredictor {
     } else {
       for (const input of this.pendingInputs) {
         copyState(this.state, this.prevState);
+        this.elapsedSec += dt;
         stepRacerKinematics(
           this.state,
           input.jetpackHeld,
@@ -183,6 +207,7 @@ export class ClientPredictor {
           this.baseSpeedX,
           this.courseIndex,
           this.hazardsScratch,
+          this.elapsedSec <= START_INVULNERABLE_DURATION_SEC,
         );
       }
     }
